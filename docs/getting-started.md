@@ -1,0 +1,151 @@
+# はじめに
+
+自分のPCでピアを1台動かし、公開中の検索網につないで検索するまでの手順。登録や承認は要らない。ルーターの設定やポートの公開も要らない。
+
+始める前に、[検索語と公開される情報](privacy.md)を読む。**検索語は、見知らぬ参加者のピアにも届く。**
+
+## 公開中の中継
+
+| 中継 | URL | 公開鍵 | `auth_mode` | 位置づけ |
+|---|---|---|---|---|
+| 米国 | **公開時に記入** | **公開時に記入** | `tls_exporter` | 主 |
+| 英国 | **公開時に記入** | **公開時に記入** | `trusted_proxy` | 予備。無料の環境で動かしており、予告なく止まることがある |
+
+両方に接続する。片方が止まっても、もう片方で検索は続き、復旧すれば自動でつなぎ直す。
+
+公開鍵は、接続先が本物かを確かめるために使う。このページ以外で見つけた値は使わない。
+
+## 1. 設定ファイルを作る
+
+[見本](../deploy/quickstart/config.example.yaml)をコピーし、`url`と`peer_id`を上の表の値に置き換える。見本は検索だけを行う設定で、自分のPCからは何も公開しない。
+
+## 2. 動かす
+
+### Dockerを使う場合
+
+見本の`compose.yaml`と同じディレクトリに、`config.yaml`という名前で設定を置く。
+
+```sh
+cd deploy/quickstart
+cp config.example.yaml config.yaml
+docker compose up -d
+docker compose exec fws fws status
+docker compose exec fws fws search -q 検索
+```
+
+### 実行ファイルを使う場合
+
+[Releases](https://github.com/chinng-inta/flooding-web-search/releases)から、自分のOS用のファイルを取得して展開する。設定の`key_path`と`index_path`を、`data/identity.key`と`data/index-v3`に変える。
+
+```sh
+./fwsd -config config.yaml
+```
+
+別の端末から検索する。Windowsでは`.\fws.exe`、`.\fwsd.exe`とする。
+
+```sh
+./fws status
+./fws search -q 検索
+```
+
+### 確かめること
+
+- `connections`が2なら、両方の中継につながっている。1でも検索はできる。
+- 0のままなら、`docker compose logs fws`か、fwsdを動かしている端末のログを見る。`url`、`peer_id`、`auth_mode`の写し間違いが多い。
+- `partial=true`は、一部の結果が欠けていることを示す。期限内に届かなかった場合のほか、短い時間に続けて検索し、送信の上限（既定は1経路あたり毎秒5件、まとめて10件まで）を超えた場合にも出る。間隔をあけて検索し直す。
+
+検索の窓口は、自分のPCの中だけで開く。
+
+```sh
+curl 'http://127.0.0.1:8080/v1/search?q=search'
+```
+
+Dockerの例では、このURLはコンテナの中でだけ使える。
+
+8080番を他のソフトが使っている場合は、設定の`api_listen`を`127.0.0.1:18080`などに変え、`fws status`などの各コマンドに`-api http://127.0.0.1:18080`を付ける。Dockerの例ではコンテナの中だけの番号なので、変えなくてよい。
+
+## 3. 鍵をバックアップする
+
+初回の起動で作られる`identity.key`は、自分のピアの身元そのもの。32バイトのファイルで、パスワードはかかっていない。
+
+- **なくすと復元できない。** 新しい鍵で動かせるが、別のピアになる。他のピアの記録や信頼の設定は引き継がれない。
+- **他人に渡すと、自分になりすまされる。** 鍵だけを取り消す仕組みはない。
+- **同じ鍵を2台で同時に使わない。** 後からつないだ方が、先の接続を切る。
+
+検索だけに使うなら、バックアップしなくても困らない。データを提供するピアと公開ピアでは、必ず行う。
+
+Dockerの場合：
+
+```sh
+docker compose cp fws:/data/identity.key ./identity.key
+```
+
+実行ファイルの場合は、`key_path`のファイルをコピーする。コピーは、パスワードマネージャーの添付や暗号化したUSBメモリなど、自分だけが読める場所へ移し、手元の余分なコピーは消す。GitやチャットやクラウドのPublicな場所には置かない。
+
+バックアップが正しいかは、公開鍵を比べて確かめる。次のコマンドは、ファイルがあれば公開鍵を表示するだけで、書き換えない。**ファイルがない場合は新しい鍵を作る**ので、場所を間違えないようにする。
+
+```sh
+./fws keygen -out identity.key
+```
+
+Dockerの場合は、手元のファイルを読み取り専用で渡して確かめる。この方法では、ファイルがなくても新しい鍵は作られず、エラーになる（同じ名前の空のフォルダができたら消す）。
+
+```sh
+docker compose run --rm --no-deps --user root --cap-add DAC_OVERRIDE -v ./identity.key:/check.key:ro fws fws keygen -out /check.key
+```
+
+表示された値が、`fws status`の`peer_id`と同じならよい。
+
+戻すときは、fwsdを止め、`key_path`の場所に置いてから起動する。Dockerでは、所有者もコンテナの利用者に合わせる。
+
+```sh
+docker compose stop fws
+docker compose cp ./identity.key fws:/data/identity.key
+docker compose run --rm --no-deps --user root --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE fws sh -c 'chown 10001:10001 /data/identity.key && chmod 600 /data/identity.key'
+docker compose up -d
+```
+
+索引は鍵のバックアップに含まれない。投入した元のJSONLを残しておけば、作り直せる。
+
+### 公開ピアの鍵
+
+接続する人は、公開ピアの公開鍵を設定に書いている。鍵が変わると全員が接続できなくなり、設定を書き換えてもらう必要がある。漏れた場合も新しい鍵に替えるしかないので、新しい公開鍵を、これまで案内していた場所で知らせる。
+
+## 4. 自分のデータを提供する
+
+自分の索引を、他の参加者の検索対象にできる。URLと題名を、1行に1件のJSONLで用意する。
+
+```json
+{"url":"https://example.com/post","title":"記事の題名","lang":"ja"}
+```
+
+設定の`serve`を`true`にして起動し直し、投入する。
+
+```sh
+docker compose up -d --force-recreate
+docker compose exec -T fws fws ingest -live -config /etc/fws/config.yaml -file - < records.jsonl
+```
+
+Windows PowerShellでは`<`が使えないため、先に`docker compose cp records.jsonl fws:/data/records.jsonl`でコピーし、`-file /data/records.jsonl`とする。
+
+- 分類を付ける場合は、[カテゴリの一覧](categories.md)から選び、`"categories":[{"path":"/Technology/AI","p":1}]`のように加える。
+- 入れる前に、[配る内容と削除の基準](content-policy.md)を読む。
+- `serve: true`にすると、他の人の検索語が自分のピアに届く。検索以外の目的で集めたり、公開したりしない。
+- 新しく参加したピアには、しばらく一部の検索だけが届く。24時間以上つなぎ、応答の実績ができると、通常の扱いになる。
+- 稼働中の更新と削除は[運用](operations.md#稼働中の索引の更新)を参照。
+
+## 5. 更新する
+
+[変更履歴](../CHANGELOG.md)を先に見る。通信仕様の版が変わる更新では、古い版のピアは接続できなくなる。
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+`docker compose down -v`は、鍵と索引を消す。更新には使わない。
+
+## 次に読むもの
+
+- 自分のサイトのデータを集めて投入する：[Webクローラーの例](crawl-and-ingest.md)
+- 自分で中継（公開ピア）を置く：[VPSに置く](relay.md)、[証明書](tls-certificates.md)、[プロキシ公開](proxy.md)、[Northflank](northflank.md)

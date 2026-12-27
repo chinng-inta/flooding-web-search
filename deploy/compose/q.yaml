@@ -1,0 +1,13 @@
+public: true
+serve: true
+crawl: false
+listen: 0.0.0.0:8443
+api_listen: 127.0.0.1:8080
+key_path: /data/identity.key
+index_path: /data/index-v3
+seed_file: /seed.jsonl
+allow_insecure_ws: true
+public_url: ws://q:8443/ws
+
+# 隔離されたデモネットワーク専用。実運用はtrusted_relaysを指定。
+allow_unlisted_relays: true

@@ -1,0 +1,19 @@
+# はじめての人向けの設定。docs/getting-started.md を参照。
+# このファイルをconfig.yamlという名前でコピーし、peersの2か所を書き換える。
+public: false
+# false = 検索だけを行う。trueにすると、自分の索引が他の参加者の検索対象になる。
+serve: false
+crawl: false
+api_listen: 127.0.0.1:8080
+# Dockerを使わない場合は data/identity.key と data/index-v3 に変える。
+key_path: /data/identity.key
+index_path: /data/index-v3
+peers:
+  # 米国の中継（主）
+  - url: wss://us-relay.example/ws
+    peer_id: ed25519:ここを米国の中継の公開鍵に置き換える
+    auth_mode: tls_exporter
+  # 英国の中継（予備。止まっていても、上の中継だけで検索できる）
+  - url: wss://uk-relay.example/ws
+    peer_id: ed25519:ここを英国の中継の公開鍵に置き換える
+    auth_mode: trusted_proxy

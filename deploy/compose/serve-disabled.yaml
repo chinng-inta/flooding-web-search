@@ -1,0 +1,3 @@
+services:
+  c:
+    command: [fwsd, -config, /etc/fws/c-private.yaml]

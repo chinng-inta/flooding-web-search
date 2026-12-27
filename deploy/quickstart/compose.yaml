@@ -1,0 +1,36 @@
+# はじめての人向けの構成。docs/getting-started.md を参照。
+# 外からの接続は受けない。ホストへのポート公開もしない。
+name: fws
+
+services:
+  fws:
+    image: ghcr.io/chinng-inta/flooding-web-search:latest
+    # イメージを取得できない場合は、このリポジトリからビルドする。
+    build:
+      context: ../..
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    volumes:
+      - data:/data
+      - type: bind
+        source: ./config.yaml
+        target: /etc/fws/config.yaml
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, fws, health, -ready]
+      interval: 5s
+      timeout: 2s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+volumes:
+  data:

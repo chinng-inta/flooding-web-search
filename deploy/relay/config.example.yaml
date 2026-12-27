@@ -1,0 +1,15 @@
+# 公開ピア（中継）の設定。docs/relay.md を参照。
+# このファイルをconfig.yamlという名前でコピーし、public_urlを書き換える。
+public: true
+# false = 中継だけを行い、自分の索引は検索対象にしない。
+serve: false
+crawl: false
+auth_mode: tls_exporter
+public_url: wss://relay.example.com:8443/ws
+listen: 0.0.0.0:8443
+api_listen: 127.0.0.1:8080
+key_path: /data/identity.key
+index_path: /data/index-v3
+tls_cert: /etc/fws/tls/server.crt
+tls_key: /etc/fws/tls/server.key
+peers: []

@@ -1,0 +1,69 @@
+x-node: &node
+  image: fws-mvp:local
+  build:
+    context: ../..
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 15s
+  healthcheck:
+    test: [CMD, fws, status]
+    interval: 2s
+    timeout: 2s
+    retries: 30
+  networks: [mesh]
+
+services:
+  p:
+    <<: *node
+    command: [fwsd, -config, /etc/fws/p.yaml]
+    volumes:
+      - ./p.yaml:/etc/fws/p.yaml:ro
+      - ../../testdata/p.jsonl:/seed.jsonl:ro
+      - p-data:/data
+  q:
+    <<: *node
+    command: [fwsd, -config, /etc/fws/q.yaml]
+    volumes:
+      - ./q.yaml:/etc/fws/q.yaml:ro
+      - ../../testdata/q.jsonl:/seed.jsonl:ro
+      - q-data:/data
+  a:
+    <<: *node
+    command: [fwsd, -config, /etc/fws/a.yaml]
+    volumes:
+      - ./a.yaml:/etc/fws/a.yaml:ro
+      - ../../testdata/a.jsonl:/seed.jsonl:ro
+      - a-data:/data
+  b:
+    <<: *node
+    command: [fwsd, -config, /etc/fws/b.yaml]
+    volumes:
+      - ./b.yaml:/etc/fws/b.yaml:ro
+      - ../../testdata/b.jsonl:/seed.jsonl:ro
+      - b-data:/data
+  c:
+    <<: *node
+    command: [fwsd, -config, /etc/fws/c.yaml]
+    volumes:
+      - ./c.yaml:/etc/fws/c.yaml:ro
+      - ./c-private.yaml:/etc/fws/c-private.yaml:ro
+      - ../../testdata/c.jsonl:/seed.jsonl:ro
+      - c-data:/data
+
+# サブネットの固定を外さない。Dockerの既定のアドレスプールが他のネットワークで
+# 埋まっていると、未指定のネットワークに192.168.0.0/20などが割り当てられ、
+# 手元のLANと重なってコンテナからLANに届かなくなることがある。
+# scripts/e2e_exclusion.py は 10.213.0.0/24 を使う。重ならないようにする。
+networks:
+  mesh:
+    # internal: true でもサブネットは割り当てられるので、両方を残す。
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.205.0.0/24
+volumes:
+  p-data:
+  q-data:
+  a-data:
+  b-data:
+  c-data:

@@ -1,0 +1,9 @@
+# 除外リストの見本（docs/exclusion-list.md）。変更は10秒ほどで反映する。
+# 除外するものがない間は「urls: []」とだけ書く。空のファイルは誤りとして扱う。
+urls:
+  - url: https://example.com/private/page   # http・https、末尾の/、#以降、utm_*の違いは区別しない
+    reason: 本人からの依頼                   # ここから3つは記録用で、省略できる
+    received_at: 2026-12-27
+    reference: R-001
+domains:
+  - domain: example.net                     # www.example.netなど、配下もすべて含む

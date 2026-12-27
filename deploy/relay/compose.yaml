@@ -1,0 +1,43 @@
+# 公開ピア（中継）の構成。直接TLSで待ち受ける。docs/relay.md を参照。
+name: fws-relay
+
+services:
+  relay:
+    image: ghcr.io/chinng-inta/flooding-web-search:latest
+    # イメージを取得できない場合は、このリポジトリからビルドする。
+    build:
+      context: ../..
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    # 公開するのは8443だけ。ローカルAPIの8080は公開しない。
+    ports: ['8443:8443']
+    volumes:
+      - data:/data
+      - type: bind
+        source: ./config.yaml
+        target: /etc/fws/config.yaml
+        read_only: true
+        bind: {create_host_path: false}
+      # ファイル単体ではなくディレクトリをマウントする。単体では、更新した証明書が見えない。
+      - type: bind
+        source: ./tls
+        target: /etc/fws/tls
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, fws, status]
+      interval: 5s
+      timeout: 2s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+volumes:
+  data:

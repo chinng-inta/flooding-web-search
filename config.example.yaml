@@ -1,0 +1,43 @@
+public: false
+serve: true
+crawl: false
+api_listen: 127.0.0.1:8080
+key_path: data/identity.key
+index_path: data/index-v3
+peers:
+  - url: wss://your-relay.example/ws
+    # peer_id: ed25519:BASE64公開鍵（接続先の鍵固定を推奨）
+    # Cloudflare/nginx終端の接続先ならpeer_idを必須で設定し、次も指定する。
+    # auth_mode: trusted_proxy
+    # 相手が自分の鍵を設定済み、かつ受信上限20/s・burst40の場合だけ指定する。
+    # query_rate: 20
+    # query_burst: 40
+# 公開ピアだけが使う、参加の受け付け方（ADR-0007）。省略時はopen。
+# admission:
+#   mode: open              # open = 誰でも参加できる、allowlist = 許可した鍵だけ
+#   list_file: /etc/fws/admission/peers.yaml
+#   # list_fileの形式（変更は10秒ほどで反映。コンテナではファイルでなくディレクトリをマウントする）:
+#   #   blocked: ["ed25519:拒否する鍵"]
+#   #   allowed: ["ed25519:確認済みの鍵"]
+# 検索結果の順位で信頼するピア（ADR-0009）。この設定は自分の検索だけに使い、他のピアへは送らない。
+# 自分の索引は常に信頼する。接続先（peers）を信頼する場合も、その鍵をここに書く。
+# ranking:
+#   trusted_peers: ["ed25519:信頼する鍵"]
+#   untrusted_weight: 0.9            # それ以外のピアの加点に掛ける重み（0より大きく1未満）
+#   max_untrusted_share: 0.5         # それ以外のピアだけが返した結果が占める割合の上限
+#   max_untrusted_peer_share: 0.25   # そのうち1ピアの上限。どちらも枠が余れば超過分で埋める
+# 投入・検索・中継・表示しないURLとドメインの一覧（docs/exclusion-list.md）。他のピアへは送らない。
+# exclusion:
+#   list_file: /etc/fws/exclusion/list.yaml   # 見本はdeploy/exclusion.example.yaml
+limits:
+  top_k: 20
+  hops_remaining: 2
+  timeout: 3s
+  # drain_timeout: 5s   # 停止時に進行中の検索を待つ上限（docs/operations.md）
+# 運用上の警告（docs/operations.md）。webhook_urlを省略すると、外部へは何も送らない。
+# alerts:
+#   webhook_url: https://example.com/hook
+#   certificate_warn_before: 48h   # 省略時は有効期間の4分の1、最大14日
+# 稼働中の管理操作に使う合言葉の保存先。省略時はkey_pathと同じディレクトリのadmin.token。
+# admin:
+#   token_file: /run/fws/admin.token

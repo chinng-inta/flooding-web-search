@@ -1,0 +1,47 @@
+{
+  "seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "from": "ed25519:A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "query": {
+    "query_id": "01K6PMAAAA0000000000000000",
+    "q": "分散 Web 検索 <&>",
+    "top_k": 20,
+    "filters": {
+      "lang": [
+        "ja",
+        "en"
+      ],
+      "categories": [
+        "/Computers"
+      ]
+    }
+  },
+  "hits": [
+    {
+      "url": "https://example.com/post?b=2&a=1",
+      "canonical_url": "https://example.com/post?a=1&b=2",
+      "title": "分散検索の<題名>",
+      "description": "改行\nと\"引用\"と絵文字🔎",
+      "rank": 1,
+      "lang": "ja",
+      "categories": [
+        "/Computers/Programming/Go",
+        "/Computers/Internet/P2P"
+      ]
+    },
+    {
+      "url": "https://example.com/plain",
+      "title": "Plain",
+      "description": "",
+      "rank": 2
+    }
+  ],
+  "query_hash_hex": "efb41948bff189e4c0f288f6f9d472066b989445570c887443ada6037a848cfc",
+  "payload_sha256_hex": "c49a0d80627e2ad1e036dcc2ed5b04bce0fe5f2e65ae820175a2ff395404f3a6",
+  "manifest": {
+    "hashes": [
+      "W5ckYZRY7vuwgDXNuQ0DF/cajXoktWwl5WR3h/b+jbk=",
+      "Z9ASMJdIT13LTXKt/gJt5JSgHU35JxQ7vMja/ldAqfo="
+    ],
+    "sig": "mLrPsZxqFOcMYicAsA5RaY9ldTIzmf/f6ld9H+Lg/M2Pbj3KS/NEql4BELy9iM/jYTHuF52qn38teJBrXCHbCg=="
+  }
+}

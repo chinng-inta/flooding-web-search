@@ -1,0 +1,208 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/chinng-inta/flooding-web-search/internal/admission"
+	"github.com/chinng-inta/flooding-web-search/internal/alert"
+	"github.com/chinng-inta/flooding-web-search/internal/api"
+	"github.com/chinng-inta/flooding-web-search/internal/config"
+	"github.com/chinng-inta/flooding-web-search/internal/exclusion"
+	"github.com/chinng-inta/flooding-web-search/internal/identity"
+	idx "github.com/chinng-inta/flooding-web-search/internal/index/bleve"
+	"github.com/chinng-inta/flooding-web-search/internal/node"
+	"github.com/chinng-inta/flooding-web-search/internal/record"
+	"github.com/chinng-inta/flooding-web-search/internal/transport"
+	"github.com/chinng-inta/flooding-web-search/internal/transport/ws"
+	"github.com/chinng-inta/flooding-web-search/internal/version"
+)
+
+// runはstopの終了を停止の合図とし、進行中の処理を順に終えてから戻る。
+func run(stop context.Context, path string) error {
+	c, e := config.Load(path)
+	if e != nil {
+		return e
+	}
+	excluded, e := exclusion.Open(c.Exclusion.ListFile)
+	if e != nil {
+		return e
+	}
+	var recs []record.Record
+	if c.SeedFile != "" {
+		f, err := os.Open(c.SeedFile)
+		if err != nil {
+			return err
+		}
+		recs, e = record.ReadJSONL(f)
+		f.Close()
+		if e != nil {
+			return e
+		}
+	}
+	id, e := identity.LoadOrCreate(c.KeyPath)
+	if e != nil {
+		return e
+	}
+	store, e := idx.Open(c.IndexPath, id.PeerID())
+	if e != nil {
+		return e
+	}
+	defer store.Close()
+	recs, skipped := excluded.Filter(recs)
+	if c.SeedFile != "" {
+		seeded, e := store.Seed(context.Background(), recs)
+		if e != nil {
+			return e
+		}
+		if !seeded {
+			skipped = 0
+			slog.Info("初期データは投入済みのため省略。追加と更新にはfws ingestを使用", "records", len(recs), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
+		}
+	}
+	if skipped > 0 {
+		slog.Info("除外リストにより初期データの投入を省略", "excluded", skipped, "records", len(recs), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
+	}
+	// 停止の合図と処理の取消しを分け、合図の後も進行中の検索を続けられるようにする。
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	list, e := admission.Open(c)
+	if e != nil {
+		return e
+	}
+	n := node.New(ctx, c, id, store)
+	n.Admission = list
+	n.UseExclusion(excluded)
+	go excluded.Watch(ctx, config.ExclusionReloadInterval)
+	defer n.Close()
+	t := ws.New(id, c)
+	t.Admission = list
+	defer t.Close()
+	go list.Watch(ctx, config.AdmissionReloadInterval, t.EnforceAdmission)
+	standings := c.StandingPath()
+	if e = n.LoadStandings(standings); e != nil {
+		slog.Warn("相手ピアの記録を読めないため、空で開始", "error", e, "path", standings, "peer_id", "", "query_id", "", "hops_remaining", 0)
+	}
+	save := func() {
+		if e := n.SaveStandings(standings); e != nil {
+			slog.Warn("相手ピアの記録の保存に失敗", "error", e, "path", standings, "peer_id", "", "query_id", "", "hops_remaining", 0)
+		}
+	}
+	defer save()
+	go func() {
+		ticker := time.NewTicker(config.StandingSaveInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				save()
+			}
+		}
+	}()
+	errs := make(chan error, 1)
+	options := api.Options{NotReady: func() []string { return notReady(c, t) }}
+	options.Certificate = func() *api.Certificate {
+		s, ok := t.Certificate(false)
+		if !ok {
+			return nil
+		}
+		return &api.Certificate{State: alert.CertificateState(s, c.Alerts.CertificateWarnBefore, time.Now()), CertificateStatus: s}
+	}
+	tokenPath := c.AdminTokenPath()
+	if options.Token, e = api.CreateToken(tokenPath); e != nil {
+		// 読み取り専用の場所に鍵を置く既存の構成でも、検索は続けられるようにする。
+		slog.Warn("管理用の合言葉を保存できないため、稼働中の管理操作を無効にして起動", "error", e, "path", tokenPath, "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
+	} else {
+		defer os.Remove(tokenPath)
+	}
+	apiCtx, stopAPI := context.WithCancel(ctx)
+	defer stopAPI()
+	apiDone := make(chan error, 1)
+	go func() { apiDone <- api.Serve(apiCtx, c.APIListen, n, options) }()
+	if c.Public {
+		go func() { errs <- t.Listen(ctx, c.Listen, n) }()
+	}
+	if c.Public && c.TLSCert != "" {
+		monitor := &alert.CertificateMonitor{Check: func() (transport.CertificateStatus, bool) { return t.Certificate(true) }, WarnBefore: c.Alerts.CertificateWarnBefore, Send: alert.Webhook(c.Alerts.WebhookURL), PeerID: id.PeerID()}
+		go monitor.Run(ctx, config.CertificateReloadInterval)
+	}
+	for _, p := range c.Peers {
+		go func(p config.Peer) {
+			if err := t.Dial(ctx, p.URL, p.PeerID, n); err != nil && ctx.Err() == nil {
+				slog.Error("接続先停止", "url", p.URL, "peer_id", p.PeerID, "error", err)
+			}
+		}(p)
+	}
+	slog.Info("ノード起動", "version", version.String(), "source", version.Source(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0, "public", c.Public, "serve", c.Serve, "api", c.APIListen)
+	apiRunning := true
+	select {
+	case <-stop.Done():
+		e = nil
+	case e = <-apiDone:
+		apiRunning = false
+		if e == nil {
+			e = errUnexpectedStop
+		}
+	case e = <-errs:
+		if e == nil {
+			e = errUnexpectedStop
+		}
+	}
+	// 1. 新しい検索・接続を断る。2. 進行中の検索を待つ。3. 相手へ停止を知らせて閉じる。
+	// 4. APIの応答を書き終える。記録の保存と索引を閉じるのは、その後のdeferで行う。
+	started := time.Now()
+	slog.Info("停止処理を開始", "drain_timeout", c.Limits.DrainTimeout.String(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
+	n.StopAccepting()
+	t.StopAccepting()
+	wait, done := context.WithTimeout(ctx, c.Limits.DrainTimeout)
+	remaining := n.Drain(wait)
+	done()
+	if remaining > 0 {
+		slog.Warn("期限までに終わらない処理を打ち切り", "remaining", remaining, "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
+	}
+	t.Shutdown()
+	n.Close()
+	stopAPI()
+	if apiRunning {
+		<-apiDone
+	}
+	slog.Info("停止処理を完了", "remaining", remaining, "elapsed_ms", time.Since(started).Milliseconds(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
+	return e
+}
+
+var errUnexpectedStop = errors.New("サーバーが予期せず停止しました")
+
+// notReadyは、公開ピアとして新しい接続を受けられない理由を返す。
+func notReady(c config.Config, t *ws.Transport) []string {
+	if !c.Public {
+		return nil
+	}
+	if !t.Listening() {
+		return []string{"not_listening"}
+	}
+	if s, ok := t.Certificate(false); ok && !time.Now().Before(s.NotAfter) {
+		return []string{alert.CertificateExpired}
+	}
+	return nil
+}
+func main() {
+	path := flag.String("config", "config.yaml", "設定ファイル")
+	flag.Parse()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	// 2回目の合図では待たずに終了できるよう、既定の動作へ戻す。
+	context.AfterFunc(stop, cancel)
+	if e := run(stop, *path); e != nil {
+		slog.Error("ノード停止", "error", e, "peer_id", "", "query_id", "", "hops_remaining", 0)
+		os.Exit(1)
+	}
+}
