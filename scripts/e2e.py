@@ -332,7 +332,7 @@ def main():
         (WORK / "r.jsonl").write_text(json.dumps({"url":"https://r.test/", "title":"R network-check", "lang":"en"})+"\n", encoding="utf-8")
         services = {n: {"volumes": [f"{(WORK / (n+'-triangle.yaml')).as_posix()}:/etc/fws/{n}.yaml:ro"]} for n in "pqa"}
         services["r"] = {"image":"fws-mvp:local", "init":True, "command":["fwsd","-config","/etc/fws/r.yaml"], "networks":["mesh"],
-                         "volumes":[f"{(WORK / 'r.yaml').as_posix()}:/etc/fws/r.yaml:ro",f"{(WORK / 'r.jsonl').as_posix()}:/seed.jsonl:ro","r-data:/data"]}
+                         "volumes":[f"{(WORK / 'r.yaml').as_posix()}:/etc/fws/r.yaml:ro",f"{(WORK / 'r.jsonl').as_posix()}:/seed.jsonl:ro","r-data:/data", "dictionary:/dictionary:ro"]}
         triangle = WORK / "triangle.json"
         triangle.write_text(json.dumps({"services":services,"volumes":{"r-data":{}}}), encoding="utf-8")
         global COMPOSE
