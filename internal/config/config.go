@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"github.com/chinng-inta/flooding-web-search/internal/dictionary"
 	"github.com/chinng-inta/flooding-web-search/internal/identity"
@@ -171,7 +172,14 @@ func Load(path string) (Config, error) {
 		return c, err
 	}
 	defer f.Close()
-	d := yaml.NewDecoder(f)
+	raw, err := io.ReadAll(io.LimitReader(f, MaxConfigFileBytes+1))
+	if err != nil {
+		return c, err
+	}
+	if len(raw) > MaxConfigFileBytes {
+		return c, fmt.Errorf("設定ファイルが%d bytesを超えています。-configの指定先を確認してください", MaxConfigFileBytes)
+	}
+	d := yaml.NewDecoder(bytes.NewReader(raw))
 	d.KnownFields(true)
 	if err = d.Decode(&c); err != nil {
 		return c, err

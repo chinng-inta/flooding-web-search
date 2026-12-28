@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -122,6 +123,26 @@ func Open(path, peer string) (*Store, error) {
 		return nil, e
 	}
 	return &Store{db: db, peer: peer}, nil
+}
+
+// filterValuesは書き方をそろえ、空の指定と重複を除く。残らなければ、絞り込みの指定なしとして扱う。
+// 古い3.0のピアが送る検索を拒否しないよう、受信時の検査ではなくここで直す。
+func filterValues(values []string, normalize func(string) string) []string {
+	var out []string
+	for _, v := range values {
+		if v = normalize(v); v != "" && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// categoryPathは「Computers/」などを「/Computers」にそろえる。根だけの指定は空を返す。
+func categoryPath(s string) string {
+	if s = strings.Trim(strings.TrimSpace(s), "/"); s == "" {
+		return ""
+	}
+	return "/" + s
 }
 
 type metadata struct {
@@ -280,22 +301,22 @@ func (s *Store) Search(ctx context.Context, q index.Query) ([]index.Hit, error) 
 		}
 	}
 	clauses := []query.Query{b.NewDisjunctionQuery(branches...)}
-	if len(q.Filters.Lang) > 0 {
+	if langs := filterValues(q.Filters.Lang, func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }); len(langs) > 0 {
 		var opts []query.Query
-		for _, lang := range q.Filters.Lang {
-			t := b.NewTermQuery(strings.ToLower(strings.TrimSpace(lang)))
+		for _, lang := range langs {
+			t := b.NewTermQuery(lang)
 			t.SetField("lang")
 			t.SetBoost(0)
-			p := b.NewPrefixQuery(strings.ToLower(strings.TrimSpace(lang)) + "-")
+			p := b.NewPrefixQuery(lang + "-")
 			p.SetField("lang")
 			p.SetBoost(0)
 			opts = append(opts, t, p)
 		}
 		clauses = append(clauses, b.NewDisjunctionQuery(opts...))
 	}
-	if len(q.Filters.Categories) > 0 {
+	if cats := filterValues(q.Filters.Categories, categoryPath); len(cats) > 0 {
 		var opts []query.Query
-		for _, cat := range q.Filters.Categories {
+		for _, cat := range cats {
 			t := b.NewTermQuery(cat)
 			t.SetField("categories.path")
 			t.SetBoost(0)
