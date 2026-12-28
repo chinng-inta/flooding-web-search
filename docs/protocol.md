@@ -31,16 +31,26 @@ featuresは任意機能の名前の一覧。最大32個、各64バイト以下�
 
 | type | フィールド | 意味 |
 |---|---|---|
-| query | query_id, q, top_k, deadline, hops_remaining, filters | ULID、検索語、件数、UTC絶対期限、公開間の残ホップ、lang/categories配列 |
+| query | query_id, q, top_k, deadline, remaining_ms, hops_remaining, filters | ULID、検索語、件数、UTC絶対期限、期限までの残り（ミリ秒、任意）、公開間の残ホップ、lang/categories配列 |
 | result | query_id, from, via_hops, hits, manifest | 索引を持つ出所ピア、経路転送数、順位付き結果、全結果の目録と署名 |
 | done | query_id, from, stats | この経路からの結果が完了 |
 | dup | query_id | 初回受理済みなので即時完了 |
 
 ```json
-{"type":"query","query_id":"01K6PMAAAA0000000000000000","q":"分散 Web 検索","top_k":20,"deadline":"2026-10-04T00:00:03Z","hops_remaining":2,"filters":{"lang":["ja"],"categories":["/Computers"]}}
+{"type":"query","query_id":"01K6PMAAAA0000000000000000","q":"分散 Web 検索","top_k":20,"deadline":"2026-10-04T00:00:03Z","remaining_ms":3000,"hops_remaining":2,"filters":{"lang":["ja"],"categories":["/Computers"]}}
 ```
 
 ゼロ値の構造体・deadline・statsなどは無関係なメッセージから省略する（Go 1.25のomitzero）。hops_remaining、via_hops省略は0、role省略は全false、stats省略は全0、filters省略はフィルタなし。
+
+deadlineは送信元の時計で書く。remaining_msは、送信元がフレームを書き込む直前に数えた残り時間。受信側は次の範囲に収めた値を自分の時計での残り時間とし、以後は自分の時計だけで数える（[ADR-0013](adr/0013-remaining-time.md)）。
+
+```text
+上限 = remaining_ms
+下限 = remaining_ms − min(500ms, remaining_ms ÷ 4)
+残り = deadline − 受信時刻 を、下限と上限の間に収めた値
+```
+
+時計が合っていれば残りはdeadlineどおりになり、ずれていても縮むのは下限までとなる。remaining_msがない、または0以下なら、deadlineをそのまま使う。中継は自分の時計でdeadlineとremaining_msを書き直して子へ送る。remaining_msは3.0に後から加えた任意フィールドで、知らないピアは無視する。deadlineは引き続き必須。
 
 query_idは厳密なULID、qは非空かつ4096バイト以下、top_kは1〜50、hops_remainingは0〜3。過去期限にはtimed_out付きdone、残り50ms未満・無効・負荷超過・キャッシュ満杯にはrejected付きdoneを返す。採用済みIDはdup。受信レートはpeer_idごとのtoken bucketで、切断後も1分保持する。設定鍵の受信rate/burstは4倍。単発超過とrate表満杯はdone(rejected)を返し、成功が挟まらない8回の違反で1008/rate_limitを送る。隣接鍵への送信にも5/s・burst10を適用し、枯渇した子はその検索だけrejectedに計上する（failedには重複計上しない）。相手で自分の鍵が設定済みで受信上限を確認できた場合、固定鍵付きpeers[].query_rate/query_burstで送信上限を明示指定できる。自分側の鍵登録だけで自動的に4倍にはしない。期限切れ・停止中の要求はレート違反に数えない。鍵あたり同時4検索、採用済み受信128枠（設定鍵予約16）、独立outbound16枠、独立認証待ち32/IP別4枠、IPの接続確立5/s・burst10で制限する。中継はローカルtimeoutで期限をクランプし、受信時の期限より最大50ms・残り時間の10%手前で終了する。子にも短縮した期限を送る。query_idキャッシュは早期終了前の採用期限+cache_graceまで保持する。
 

@@ -16,6 +16,7 @@ type queued struct {
 	raw               []byte
 	control           bool
 	message           protocol.Message
+	query             *protocol.Message // 検索だけ。書き込む直前の残り時間で作り直す
 	ctx               context.Context
 	done              chan struct{}
 	started, finished bool // protected by conn.mu
@@ -150,6 +151,7 @@ func (c *conn) enqueue(ctx context.Context, m protocol.Message) (*queued, error)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	m.StampRemaining(time.Now())
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return nil, err
@@ -174,6 +176,9 @@ func (c *conn) enqueue(ctx context.Context, m protocol.Message) (*queued, error)
 		return nil, transport.ErrQueueFull
 	}
 	q := &queued{raw: raw, message: protocol.Message{Type: m.Type, QueryID: m.QueryID, HopsRemaining: m.HopsRemaining, Deadline: m.Deadline}, control: control, ctx: ctx, done: make(chan struct{})}
+	if m.Type == "query" {
+		q.query = &m
+	}
 	select {
 	case c.queue <- q:
 		if control {
@@ -187,6 +192,20 @@ func (c *conn) enqueue(ctx context.Context, m protocol.Message) (*queued, error)
 	default:
 		return nil, transport.ErrQueueFull
 	}
+}
+
+// frameは送信待ちの間に減った残り時間を反映する。枠の計算にはrawの大きさを使い続ける。
+func (q *queued) frame() []byte {
+	if q.query == nil {
+		return q.raw
+	}
+	m := *q.query
+	m.StampRemaining(time.Now())
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return q.raw
+	}
+	return raw
 }
 
 func (c *conn) completeLocked(q *queued, err error) bool {
@@ -274,7 +293,7 @@ func (c *conn) writer() {
 			stop := context.AfterFunc(c.ctx, cancel)
 			q.started, q.writeCancel = true, cancel
 			c.mu.Unlock()
-			err := c.writeMessage(ctx, q.raw)
+			err := c.writeMessage(ctx, q.frame())
 			if err != nil && ctx.Err() != nil {
 				err = ctx.Err()
 			}

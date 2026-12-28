@@ -119,6 +119,12 @@ const (
 const EarlyFinishMax = 50 * time.Millisecond
 const EarlyFinishFraction = 10
 
+// 検索の期限と残り時間の差のうち、通信の遅れとみなす上限。これを超える分は時計のずれとして扱う（ADR-0013）。
+const MaxQueryTransit = 500 * time.Millisecond
+
+// 受信した残り時間を時間の型に直すときの上限。実際の期限はLimits.Timeoutで抑える。
+const MaxQueryRemaining = time.Hour
+
 // 外部で更新された証明書ファイルを確認する最短間隔。
 const CertificateReloadInterval = time.Minute
 

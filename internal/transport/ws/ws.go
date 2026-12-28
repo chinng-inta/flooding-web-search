@@ -492,6 +492,7 @@ func (t *Transport) session(ctx context.Context, socket *websocket.Conn, info tr
 			end = e
 			return e
 		}
+		m.LocalizeDeadline(time.Now())
 		c.report("receive", "read", m, "ok", m.WireBytes, nil)
 		if !c.guard.allow(m.WireBytes, time.Now()) {
 			c.report("receive", "dropped", m, "frame_rate_limit", m.WireBytes, nil)
