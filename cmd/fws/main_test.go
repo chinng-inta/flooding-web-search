@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	_ "github.com/chinng-inta/flooding-web-search/internal/dictionary/testdict"
 	"io"
 	"net/http"
 	"net/http/httptest"

@@ -104,7 +104,7 @@ def prepare():
     for name, public, serve, peers in (("p", True, False, []), ("s", False, True, ["p"]), ("a", False, False, ["p"])):
         (WORK / name).mkdir(parents=True)
         config = {"public": public, "serve": serve, "crawl": False, "listen": "0.0.0.0:8443", "api_listen": "127.0.0.1:8080",
-                  "key_path": "/data/identity.key", "index_path": "/data/index-v3", "allow_insecure_ws": True,
+                  "key_path": "/data/identity.key", "index_path": "/data/index-v3", "dictionary_file": "/dictionary/ipa.dict", "allow_insecure_ws": True,
                   "peers": [{"url": f"ws://{p}:8443/ws"} for p in peers], "exclusion": {"list_file": "/etc/fws/exclusion.yaml"},
                   "limits": {"max_result_hits": 2}}
         if public:
@@ -113,7 +113,9 @@ def prepare():
         (WORK / name / "config.yaml").write_text(json.dumps(config), encoding="utf-8")
         write_list(name, EMPTY)
         services[name] = {"image": IMAGE, "init": True, "command": ["fwsd", "-config", "/etc/fws/config.yaml"], "networks": ["mesh"],
-                          "volumes": [f"{(WORK / name).as_posix()}:/etc/fws:ro", f"{name}-data:/data"]}
+                          "volumes": [f"{(WORK / name).as_posix()}:/etc/fws:ro", f"{name}-data:/data", "dictionary:/dictionary:ro"]}
+    # meshは外へ通信できないため、辞書は別に取得する。
+    services["dictionary"] = {"image": IMAGE, "networks": ["default"], "command": ["fws", "dictionary", "-out", "/data/ipa.dict"], "volumes": ["dictionary:/data"]}
     records = [{"url": f"https://bad.test/{i}", "title": "stage-check"} for i in range(2)]
     records += [{"url": f"https://good.test/{i}", "title": "stage-check and more words"} for i in range(3)]
     records += [
@@ -127,8 +129,8 @@ def prepare():
     (WORK / "s" / "seed.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
     # サブネットの割り当て表はdeploy/compose/compose.yamlのコメントにある。未指定にはしない。
     network = {"internal": True, "ipam": {"config": [{"subnet": "10.213.0.0/24"}]}}
-    (WORK / "compose.json").write_text(json.dumps({"services": services, "networks": {"mesh": network},
-                                                  "volumes": {n + "-data": {} for n in services}}), encoding="utf-8")
+    (WORK / "compose.json").write_text(json.dumps({"services": services, "networks": {"mesh": network, "default": {"ipam": {"config": [{"subnet": "10.213.1.0/24"}]}}},
+                                                  "volumes": {"dictionary": {}, **{n + "-data": {} for n in "psa"}}}), encoding="utf-8")
     return len(records)
 
 
@@ -146,6 +148,7 @@ def main():
     total = prepare()
     try:
         docker("docker", "build", "-q", "-t", IMAGE, ".")
+        compose("run", "--rm", "dictionary")
         ingest = ("run", "--rm", "--no-deps", "-T", "s", "fws", "ingest", "-config", "/etc/fws/config.yaml", "-file", "/etc/fws/seed.jsonl")
 
         # 1. 投入：該当する文書だけを入れず、件数を返し、投入は成功する。
@@ -153,7 +156,7 @@ def main():
         result = json.loads(compose(*ingest).stdout)
         assert (result["records"], result["excluded"]) == (10, 35) and total == 45, result
         write_list("s", EMPTY)
-        compose("up", "-d")
+        compose("up", "-d", *"psa")
         wait_for(lambda: fws("p", "status")["connections"] == 2, "ピア接続が完了しませんでした", 60)
         r = search("stage-check")
         assert urls(r) == KEPT and clean(r), r

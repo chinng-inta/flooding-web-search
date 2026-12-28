@@ -4,6 +4,8 @@ crawl: false
 api_listen: 127.0.0.1:8080
 key_path: data/identity.key
 index_path: data/index-v3
+# 日本語の辞書の場所。省略時は索引と同じディレクトリに置き、なければ起動時に取得する。
+# dictionary_file: data/ipa.dict
 peers:
   - url: wss://your-relay.example/ws
     # peer_id: ed25519:BASE64公開鍵（接続先の鍵固定を推奨）

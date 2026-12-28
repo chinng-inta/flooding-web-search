@@ -5,6 +5,7 @@ listen: 0.0.0.0:8443
 api_listen: 127.0.0.1:8080
 key_path: /data/identity.key
 index_path: /data/index-v3
+dictionary_file: /dictionary/ipa.dict
 seed_file: /seed.jsonl
 allow_insecure_ws: true
 peers:

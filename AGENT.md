@@ -58,6 +58,7 @@
 | D18 | 除外リストは各ピアが自分の判断で持ち、投入・自索引の検索・中継・統合の4か所に適用する。検証と枠への記録の後に外し、不正には数えない。中継で一部を外すと要求元では`partial`になる。一覧は他のピアへ送らず、ネットワーク全体の削除命令は設けない | ADR-0010 |
 | D19 | 管理操作と詳しい状態はループバック限定のAPIに置き、起動ごとの合言葉を求める。公開ポートには加えない。停止は進行中の検索を待ってから接続と索引を閉じる。外部への通知は既定で無効 | ADR-0011 |
 | D20 | ライセンスはAGPL-3.0（`AGPL-3.0-only`）。ソースコードの入手先はビルド時に埋め込み、`fws version`・`fws status -detail`・起動ログに出す。公開ポートには加えない。依存を変えたら`THIRD_PARTY_LICENSES.txt`を作り直す | docs/license.md |
+| D21 | 日本語の辞書は配布物に入れず、最初の起動時に取得する。版とSHA-256を固定し、違う内容は使わない | ADR-0012 |
 
 ---
 
@@ -144,6 +145,7 @@
 │   ├── alert/               # 証明書の監視、任意のWebhook通知
 │   ├── admission/           # 参加の受け付け（公開スイッチ、拒否・許可する鍵）
 │   ├── config/              # YAML 設定の読み込み・検証
+│   ├── dictionary/          # 日本語の辞書の取得と読み込み
 │   ├── exclusion/           # 除外リスト（URL・ドメイン）の読み込みと照合
 │   ├── identity/            # Ed25519 鍵、peer_id、署名
 │   ├── protocol/            # メッセージ型、protocol_version、エンコード
@@ -422,7 +424,7 @@ auth_modeはchallenge/hello/hello_ackの必須フィールドで、両端の設�
 ## 9. 技術スタックと依存ポリシー
 
 - **Go 1.25 以上**（go.mod/Docker/CIを統一。依存とomitzeroの最低要件1.24とは区別、ADR-0002）。`CGO_ENABLED=0` でビルドできる状態を常に維持する（CI で検証）。
-- 索引: `github.com/blevesearch/bleve/v2`（v2.5 以上、BM25）。日本語は Kagome をカスタムアナライザ `ja` として登録する（Bleve v2.5.3 に `analysis/lang/ja` は存在しない）。
+- 索引: `github.com/blevesearch/bleve/v2`（v2.5 以上、BM25）。日本語は Kagome をカスタムアナライザ `ja` として登録する（Bleve v2.5.3 に `analysis/lang/ja` は存在しない）。辞書は埋め込まず、起動時に取得したファイルを読む（ADR-0012）。`kagome-dict/ipa`は試験以外から参照しない。
 - WebSocket: `github.com/coder/websocket`（pure Go）。
 - ID: ULID（`github.com/oklog/ulid/v2`）。署名: 標準ライブラリ `crypto/ed25519`。
 - ログ: 標準ライブラリ `log/slog`（JSON）。メトリクス: `prometheus/client_golang`。

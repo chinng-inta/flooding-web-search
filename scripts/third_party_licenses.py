@@ -16,8 +16,6 @@ ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "THIRD_PARTY_LICENSES.txt"
 # 配布する対象。scripts/build_release.shと合わせる。
 TARGETS = ["linux/amd64", "linux/arm64", "windows/amd64", "darwin/amd64", "darwin/arm64"]
-# モジュールに原文がそろっていないもの。kagome-dict/ipaのNOTICE.txtは、辞書の著作権表示と許諾の文を省いている。
-EXTRA = {"github.com/ikawaha/kagome-dict/ipa": ROOT / "third_party" / "mecab-ipadic-COPYING"}
 NAME = re.compile(r"^(licen[cs]e|copying|notice|patents)([.-].*)?$", re.I)
 
 
@@ -52,12 +50,6 @@ def collect():
             if current == root:
                 break
             current = current.parent
-    for (path, _), files in modules.items():
-        if path in EXTRA:
-            files[EXTRA[path].name] = EXTRA[path].read_text("utf-8")
-    unused = set(EXTRA) - {path for path, _ in modules}
-    if unused:
-        sys.exit("EXTRAにあるが使っていない依存: " + ", ".join(sorted(unused)))
     missing = [path for (path, _), files in modules.items() if not files]
     if missing:
         sys.exit("ライセンス文が見つからない依存: " + ", ".join(missing))

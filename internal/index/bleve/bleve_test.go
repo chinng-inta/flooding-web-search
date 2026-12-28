@@ -2,6 +2,7 @@ package bleve
 
 import (
 	"context"
+	_ "github.com/chinng-inta/flooding-web-search/internal/dictionary/testdict"
 	"path/filepath"
 	"testing"
 	"time"

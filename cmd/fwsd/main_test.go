@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	_ "github.com/chinng-inta/flooding-web-search/internal/dictionary/testdict"
 	"io"
 	"net"
 	"net/http"

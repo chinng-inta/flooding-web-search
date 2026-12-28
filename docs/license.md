@@ -31,10 +31,13 @@
 | 種類 | 例 | AGPL-3.0との両立 |
 |---|---|---|
 | Apache-2.0 | Bleve、Prometheus | 両立する（[FSFの一覧](https://www.gnu.org/licenses/license-list.html#apache2)ではGPLv3と両立） |
-| MIT、BSD、ISC | Kagome（日本語の単語分割）、`golang.org/x/*`、coder/websocket | 両立する |
-| NAISTとICOTの条件（SPDX: `NAIST-2003`） | Kagomeに入っている日本語の辞書（mecab-ipadic） | 使用・再配布・改変が認められている。Debianは自由なソフトウェアの区分（main）で[配布している](https://tracker.debian.org/pkg/mecab-ipadic)。GPL系との両立を明言した公式の見解は見つかっていない |
+| MIT、BSD、ISC | Kagome（日本語の単語分割。辞書は含まない）、`golang.org/x/*`、coder/websocket | 両立する |
 
-日本語の辞書は、著作権表示と許諾の文を付けて配ることを条件にしている。Kagomeの配布物はその一部を省いているため、[原文](../third_party/mecab-ipadic-COPYING)を加えている。
+### 日本語の辞書は配布しない
+
+日本語の検索に使う辞書（mecab-ipadic）は、ソースコードにも配布物にも入れていない。各ピアが最初の起動時に、[Kagomeの辞書の配布元](https://github.com/ikawaha/kagome-dict/tree/ipa/v1.2.6/ipa)から取得する。
+
+辞書には、このソフトウェアとは別の、NAISTとICOTの条件（SPDX: `NAIST-2003`）が適用される。使用・再配布・改変は認められているが、GPL系のライセンスとの両立を明言した公式の見解は見つかっていない。**取得した辞書を人に渡すときや、辞書を入れたDockerイメージなどを配るときは、[条件の原文](https://github.com/taku910/mecab/blob/master/mecab-ipadic/COPYING)を付ける。**
 
 go.modにあるgo-faissは、配布するバイナリには入らない（`make build`で検査する）。
 
