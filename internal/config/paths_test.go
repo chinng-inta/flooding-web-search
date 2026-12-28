@@ -47,6 +47,7 @@ func TestOverlappingPathsAreRejected(t *testing.T) {
 		"初期データと記録":  {key, index, line("seed_file: %q\nadmission:\n  state_file: %[1]q\n", real, "seed")},
 		"設定と合言葉":    {key, index, line("admin:\n  token_file: %q\n", real, "config.yaml")},
 		"一覧と合言葉":    {key, index, line("exclusion:\n  list_file: %q\nadmin:\n  token_file: %[1]q\n", real, "list")},
+		"辞書と鍵":      {key, index, line("dictionary_file: %q\n", key)},
 		"索引と鍵":      {key, key, ""},
 		"索引の中の合言葉":  {key, index, line("admin:\n  token_file: %q\n", index, "admin.token")},
 		"鍵の下の索引":    {key, filepath.Join(key, "index"), ""},

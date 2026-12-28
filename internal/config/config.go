@@ -1,7 +1,9 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
+	"github.com/chinng-inta/flooding-web-search/internal/dictionary"
 	"github.com/chinng-inta/flooding-web-search/internal/identity"
 	"io"
 	"math"
@@ -138,6 +140,7 @@ type Config struct {
 	PublicURL           string    `yaml:"public_url"`
 	KeyPath             string    `yaml:"key_path"`
 	IndexPath           string    `yaml:"index_path"`
+	DictionaryFile      string    `yaml:"dictionary_file"`
 	SeedFile            string    `yaml:"seed_file"`
 	TLSCert             string    `yaml:"tls_cert"`
 	TLSKey              string    `yaml:"tls_key"`
@@ -169,7 +172,14 @@ func Load(path string) (Config, error) {
 		return c, err
 	}
 	defer f.Close()
-	d := yaml.NewDecoder(f)
+	raw, err := io.ReadAll(io.LimitReader(f, MaxConfigFileBytes+1))
+	if err != nil {
+		return c, err
+	}
+	if len(raw) > MaxConfigFileBytes {
+		return c, fmt.Errorf("設定ファイルが%d bytesを超えています。-configの指定先を確認してください", MaxConfigFileBytes)
+	}
+	d := yaml.NewDecoder(bytes.NewReader(raw))
 	d.KnownFields(true)
 	if err = d.Decode(&c); err != nil {
 		return c, err
@@ -198,6 +208,14 @@ func (c Config) AdminTokenPath() string {
 		return c.Admin.TokenFile
 	}
 	return filepath.Join(filepath.Dir(c.KeyPath), "admin.token")
+}
+
+// DictionaryPathは日本語の辞書の保存先。既定では、書き込める場所である索引の隣に置く。
+func (c Config) DictionaryPath() string {
+	if c.DictionaryFile != "" {
+		return c.DictionaryFile
+	}
+	return filepath.Join(filepath.Dir(filepath.Clean(c.IndexPath)), dictionary.FileName)
 }
 func (c Config) Validate() error {
 	if c.Admission.Mode != AdmissionOpen && c.Admission.Mode != AdmissionAllowlist {

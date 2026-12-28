@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	_ "github.com/chinng-inta/flooding-web-search/internal/dictionary/testdict"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"

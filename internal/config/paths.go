@@ -20,6 +20,7 @@ func (c Config) checkPaths(configPath string) error {
 		{"key_path", c.KeyPath, true},
 		{"admin.token_file", c.AdminTokenPath(), true},
 		{"admission.state_file", c.StandingPath(), true},
+		{"dictionary_file", c.DictionaryPath(), true},
 		{"設定ファイル", configPath, false},
 		{"admission.list_file", c.Admission.ListFile, false},
 		{"exclusion.list_file", c.Exclusion.ListFile, false},

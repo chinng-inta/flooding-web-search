@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	_ "github.com/chinng-inta/flooding-web-search/internal/dictionary/testdict"
 	"log/slog"
 	"os"
 	"path/filepath"

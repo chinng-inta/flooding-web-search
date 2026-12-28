@@ -11,8 +11,17 @@ x-node: &node
     timeout: 2s
     retries: 30
   networks: [mesh]
+  depends_on:
+    dictionary: {condition: service_completed_successfully}
 
 services:
+  # meshは外へ通信できないため、日本語の辞書はここで1回だけ取得して分け合う。
+  dictionary:
+    image: fws-mvp:local
+    build:
+      context: ../..
+    command: [fws, dictionary, -out, /data/ipa.dict]
+    volumes: [dictionary:/data]
   p:
     <<: *node
     command: [fwsd, -config, /etc/fws/p.yaml]
@@ -20,6 +29,7 @@ services:
       - ./p.yaml:/etc/fws/p.yaml:ro
       - ../../testdata/p.jsonl:/seed.jsonl:ro
       - p-data:/data
+      - dictionary:/dictionary:ro
   q:
     <<: *node
     command: [fwsd, -config, /etc/fws/q.yaml]
@@ -27,6 +37,7 @@ services:
       - ./q.yaml:/etc/fws/q.yaml:ro
       - ../../testdata/q.jsonl:/seed.jsonl:ro
       - q-data:/data
+      - dictionary:/dictionary:ro
   a:
     <<: *node
     command: [fwsd, -config, /etc/fws/a.yaml]
@@ -34,6 +45,7 @@ services:
       - ./a.yaml:/etc/fws/a.yaml:ro
       - ../../testdata/a.jsonl:/seed.jsonl:ro
       - a-data:/data
+      - dictionary:/dictionary:ro
   b:
     <<: *node
     command: [fwsd, -config, /etc/fws/b.yaml]
@@ -41,6 +53,7 @@ services:
       - ./b.yaml:/etc/fws/b.yaml:ro
       - ../../testdata/b.jsonl:/seed.jsonl:ro
       - b-data:/data
+      - dictionary:/dictionary:ro
   c:
     <<: *node
     command: [fwsd, -config, /etc/fws/c.yaml]
@@ -49,12 +62,18 @@ services:
       - ./c-private.yaml:/etc/fws/c-private.yaml:ro
       - ../../testdata/c.jsonl:/seed.jsonl:ro
       - c-data:/data
+      - dictionary:/dictionary:ro
 
 # サブネットの固定を外さない。Dockerの既定のアドレスプールが他のネットワークで
 # 埋まっていると、未指定のネットワークに192.168.0.0/20などが割り当てられ、
 # 手元のLANと重なってコンテナからLANに届かなくなることがある。
 # scripts/e2e_exclusion.py は 10.213.0.0/24 を使う。重ならないようにする。
 networks:
+  # 辞書の取得だけに使う。
+  default:
+    ipam:
+      config:
+        - subnet: 10.205.1.0/24
   mesh:
     # internal: true でもサブネットは割り当てられるので、両方を残す。
     internal: true
@@ -62,6 +81,7 @@ networks:
       config:
         - subnet: 10.205.0.0/24
 volumes:
+  dictionary:
   p-data:
   q-data:
   a-data:

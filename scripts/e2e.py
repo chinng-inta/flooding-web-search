@@ -152,6 +152,7 @@ public_url: wss://proxy-edge/ws
 api_listen: 127.0.0.1:8080
 key_path: /data/identity.key
 index_path: /data/index-v3
+dictionary_file: /dictionary/ipa.dict
 trusted_proxies:
   - 127.0.0.1/32
 proxy_client_ip_header: X-Forwarded-For
@@ -162,6 +163,7 @@ crawl: false
 api_listen: 127.0.0.1:8080
 key_path: /data/identity.key
 index_path: /data/index-v3
+dictionary_file: /dictionary/ipa.dict
 """
     (WORK / "proxy-seed.jsonl").write_text(json.dumps({"url":"https://proxy.test/amp", "canonical_url":"https://proxy.test/canonical",
                                                          "title":"proxy-only-check", "lang":"en"})+"\n", encoding="utf-8")
@@ -172,12 +174,12 @@ index_path: /data/index-v3
         return f"{(WORK / name).as_posix()}:{target}:ro"
     services = {
         "proxy-origin": {"image":"fws-mvp:local", "init":True, "command":["fwsd","-config","/etc/fws/config.yaml"],
-                         "networks":["proxy-backend"], "volumes":[mount("proxy-origin.yaml","/etc/fws/config.yaml"),mount("proxy-seed.jsonl","/seed.jsonl"),"proxy-origin-data:/data"]},
+                         "networks":["proxy-backend"], "volumes":[mount("proxy-origin.yaml","/etc/fws/config.yaml"),mount("proxy-seed.jsonl","/seed.jsonl"),"proxy-origin-data:/data","dictionary:/dictionary:ro"]},
         "proxy-edge": {"image":"nginx:alpine", "networks":["mesh","proxy-backend"],
                        "volumes":[mount("nginx.conf","/etc/nginx/conf.d/default.conf"),mount("certs","/certs")]},
         "proxy-client": {"image":"fws-mvp:local", "init":True, "command":["fwsd","-config","/etc/fws/config.yaml"],
                          "networks":["mesh"], "environment":{"SSL_CERT_FILE":"/certs/edge.crt"},
-                         "volumes":[mount("proxy-client.yaml","/etc/fws/config.yaml"),mount("certs/edge.crt","/certs/edge.crt"),"proxy-client-data:/data"]},
+                         "volumes":[mount("proxy-client.yaml","/etc/fws/config.yaml"),mount("certs/edge.crt","/certs/edge.crt"),"proxy-client-data:/data","dictionary:/dictionary:ro"]},
     }
     override = WORK / "proxy.json"
     override.write_text(json.dumps({"services":services,"networks":{"proxy-backend":{"internal":True}},
@@ -237,6 +239,7 @@ def main():
     try:
         print(f"独立した検証環境をビルド: {PROJECT}", flush=True)
         compose("build")
+        compose("run", "--rm", "dictionary")
         keys = {}
         for name in "pqabc":
             keys[name] = compose("run", "--rm", "--no-deps", name, "fws", "keygen", "-out", "/data/identity.key").stdout.strip()
@@ -329,7 +332,7 @@ def main():
         (WORK / "r.jsonl").write_text(json.dumps({"url":"https://r.test/", "title":"R network-check", "lang":"en"})+"\n", encoding="utf-8")
         services = {n: {"volumes": [f"{(WORK / (n+'-triangle.yaml')).as_posix()}:/etc/fws/{n}.yaml:ro"]} for n in "pqa"}
         services["r"] = {"image":"fws-mvp:local", "init":True, "command":["fwsd","-config","/etc/fws/r.yaml"], "networks":["mesh"],
-                         "volumes":[f"{(WORK / 'r.yaml').as_posix()}:/etc/fws/r.yaml:ro",f"{(WORK / 'r.jsonl').as_posix()}:/seed.jsonl:ro","r-data:/data"]}
+                         "volumes":[f"{(WORK / 'r.yaml').as_posix()}:/etc/fws/r.yaml:ro",f"{(WORK / 'r.jsonl').as_posix()}:/seed.jsonl:ro","r-data:/data", "dictionary:/dictionary:ro"]}
         triangle = WORK / "triangle.json"
         triangle.write_text(json.dumps({"services":services,"volumes":{"r-data":{}}}), encoding="utf-8")
         global COMPOSE

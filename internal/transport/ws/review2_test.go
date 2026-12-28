@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/chinng-inta/flooding-web-search/internal/config"
+	_ "github.com/chinng-inta/flooding-web-search/internal/dictionary/testdict"
 	"github.com/chinng-inta/flooding-web-search/internal/identity"
 	idx "github.com/chinng-inta/flooding-web-search/internal/index/bleve"
 	"github.com/chinng-inta/flooding-web-search/internal/node"

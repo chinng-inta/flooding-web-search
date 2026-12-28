@@ -16,6 +16,7 @@ import (
 
 	"github.com/chinng-inta/flooding-web-search/internal/api"
 	"github.com/chinng-inta/flooding-web-search/internal/config"
+	"github.com/chinng-inta/flooding-web-search/internal/dictionary"
 	"github.com/chinng-inta/flooding-web-search/internal/exclusion"
 	"github.com/chinng-inta/flooding-web-search/internal/identity"
 	idx "github.com/chinng-inta/flooding-web-search/internal/index/bleve"
@@ -104,7 +105,7 @@ func admin(c config.Config, path, kind string, body []byte) error {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("使い方: fws ingest|delete|search|keygen|status|health|metrics|version")
+		return fmt.Errorf("使い方: fws ingest|delete|search|keygen|dictionary|status|health|metrics|version")
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -166,6 +167,9 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
+		if e = dictionary.Load(context.Background(), c.DictionaryPath()); e != nil {
+			return e
+		}
 		store, e := idx.Open(c.IndexPath, id.PeerID())
 		if e != nil {
 			return fmt.Errorf("索引を開けません。fwsdが稼働中なら-liveを付けるか、fwsdを停止してください: %w", e)
@@ -197,6 +201,19 @@ func run(args []string) error {
 			return e
 		}
 		fmt.Println(id.PeerID())
+		return nil
+	case "dictionary":
+		path := f.String("out", "", "辞書の保存先")
+		if e := f.Parse(args[1:]); e != nil {
+			return e
+		}
+		if *path == "" {
+			return fmt.Errorf("-outは必須です")
+		}
+		if e := dictionary.Load(context.Background(), *path); e != nil {
+			return e
+		}
+		fmt.Println(*path)
 		return nil
 	case "search":
 		endpoint := f.String("api", "http://127.0.0.1:8080", "ローカルAPI")

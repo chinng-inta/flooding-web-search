@@ -104,6 +104,7 @@ const (
 const (
 	ExclusionReloadInterval = 10 * time.Second
 	MaxExclusionFileBytes   = 16 << 20
+	MaxConfigFileBytes      = 1 << 20
 	ExclusionSearchLimit    = 2000
 	ExclusionSearchGrowth   = 4
 )

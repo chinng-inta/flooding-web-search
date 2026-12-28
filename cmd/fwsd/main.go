@@ -14,6 +14,7 @@ import (
 	"github.com/chinng-inta/flooding-web-search/internal/alert"
 	"github.com/chinng-inta/flooding-web-search/internal/api"
 	"github.com/chinng-inta/flooding-web-search/internal/config"
+	"github.com/chinng-inta/flooding-web-search/internal/dictionary"
 	"github.com/chinng-inta/flooding-web-search/internal/exclusion"
 	"github.com/chinng-inta/flooding-web-search/internal/identity"
 	idx "github.com/chinng-inta/flooding-web-search/internal/index/bleve"
@@ -48,6 +49,9 @@ func run(stop context.Context, path string) error {
 	}
 	id, e := identity.LoadOrCreate(c.KeyPath)
 	if e != nil {
+		return e
+	}
+	if e = dictionary.Load(stop, c.DictionaryPath()); e != nil {
 		return e
 	}
 	store, e := idx.Open(c.IndexPath, id.PeerID())

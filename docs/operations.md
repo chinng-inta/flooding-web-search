@@ -134,8 +134,8 @@ fws delete -live -config config.yaml -url https://example.com/old
 
 次の場所が他の設定と重なっていると、起動を拒否する。`fws`の`-config`を使う操作も同じ。
 
-- 書き込む場所：`key_path`、`admin.token_file`、`admission.state_file`、`index_path`（中のファイルも含む）
-- 比べる相手：上の4つと、設定ファイル、`admission.list_file`、`exclusion.list_file`、`seed_file`、`tls_cert`、`tls_key`
+- 書き込む場所：`key_path`、`admin.token_file`、`admission.state_file`、`dictionary_file`、`index_path`（中のファイルも含む）
+- 比べる相手：上の5つと、設定ファイル、`admission.list_file`、`exclusion.list_file`、`seed_file`、`tls_cert`、`tls_key`
 
 省略した項目は既定の保存先で比べる。相対パス、シンボリックリンク、ハードリンクは、実際の場所で比べる。大文字と小文字だけの違いも、同じ場所とみなす。
 

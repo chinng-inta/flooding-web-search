@@ -6,7 +6,7 @@ import (
 
 	"github.com/blevesearch/bleve/v2/analysis"
 	"github.com/blevesearch/bleve/v2/registry"
-	"github.com/ikawaha/kagome-dict/ipa"
+	"github.com/chinng-inta/flooding-web-search/internal/dictionary"
 	"github.com/ikawaha/kagome/v2/tokenizer"
 )
 
@@ -46,7 +46,11 @@ func (j *japanese) Tokenize(input []byte) analysis.TokenStream {
 }
 func init() {
 	if e := registry.RegisterTokenizer("fws_kagome", func(_ map[string]interface{}, _ *registry.Cache) (analysis.Tokenizer, error) {
-		t, e := tokenizer.New(ipa.Dict(), tokenizer.OmitBosEos())
+		d, e := dictionary.Current()
+		if e != nil {
+			return nil, e
+		}
+		t, e := tokenizer.New(d, tokenizer.OmitBosEos())
 		if e != nil {
 			return nil, e
 		}
