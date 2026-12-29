@@ -13,7 +13,11 @@ peers:
   - url: wss://fws.chinng-lab-srv.app:8443/ws
     peer_id: ed25519:dmIiEzv8/PqcFmdlhk6sVORIhnyOHnexqyvc6ViRdGY=
     auth_mode: tls_exporter
-  # 英国の中継（予備。予告なく止まることがある。止まっていても、上の中継だけで検索できる）
+  # アジア（東京）の中継
+  - url: wss://fws-asia.chinng-lab-srv.app:8443/ws
+    peer_id: ed25519:MjOiFYTGkqcfS4CnL1ZyFE03b//2t07//9x3BYfkcIo=
+    auth_mode: tls_exporter
+  # 英国の中継（予備。予告なく止まることがある。止まっていても、上の2つの中継で検索できる）
   - url: wss://p01--fws-relay-uk--g8pf8hxt62c6.code.run/ws
     peer_id: ed25519:gnQeyOrgrCEJPPQEIwN2LdtnYcTqgf9I4EqepHiMkUQ=
     auth_mode: trusted_proxy
