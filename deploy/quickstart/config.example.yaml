@@ -1,5 +1,5 @@
 # はじめての人向けの設定。docs/getting-started.md を参照。
-# このファイルをconfig.yamlという名前でコピーし、peersの2か所を書き換える。
+# このファイルをconfig.yamlという名前でコピーして使う。中継の一覧はdocs/getting-started.mdが正。
 public: false
 # false = 検索だけを行う。trueにすると、自分の索引が他の参加者の検索対象になる。
 serve: false
@@ -10,10 +10,10 @@ key_path: /data/identity.key
 index_path: /data/index-v3
 peers:
   # 米国の中継（主）
-  - url: wss://us-relay.example/ws
-    peer_id: ed25519:ここを米国の中継の公開鍵に置き換える
+  - url: wss://fws.chinng-lab-srv.app:8443/ws
+    peer_id: ed25519:dmIiEzv8/PqcFmdlhk6sVORIhnyOHnexqyvc6ViRdGY=
     auth_mode: tls_exporter
-  # 英国の中継（予備。止まっていても、上の中継だけで検索できる）
-  - url: wss://uk-relay.example/ws
-    peer_id: ed25519:ここを英国の中継の公開鍵に置き換える
+  # 英国の中継（予備。予告なく止まることがある。止まっていても、上の中継だけで検索できる）
+  - url: wss://p01--fws-relay-uk--g8pf8hxt62c6.code.run/ws
+    peer_id: ed25519:gnQeyOrgrCEJPPQEIwN2LdtnYcTqgf9I4EqepHiMkUQ=
     auth_mode: trusted_proxy
