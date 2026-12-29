@@ -59,7 +59,7 @@ JavaScriptで表示するページ、サイトマップ、前回からの差分�
 
 ## 3. 投入する
 
-[はじめに](getting-started.md)の手順で動かしているピアに、止めずに投入する。`deploy/quickstart`で実行する。
+[はじめに](getting-started.md)の手順で動かしているピアに、止めずに投入する。`deploy/quickstart`で実行する。WindowsのGit Bashでは、先に`export MSYS_NO_PATHCONV=1`を実行する（[理由](getting-started.md#dockerを使う場合)）。
 
 ```sh
 docker compose cp ../../records.jsonl fws:/data/records.jsonl
