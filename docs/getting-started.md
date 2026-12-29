@@ -23,15 +23,18 @@
 
 ### Dockerを使う場合
 
-見本の`compose.yaml`と同じディレクトリに、`config.yaml`という名前で設定を置く。
+リポジトリを取得し、見本の`compose.yaml`と同じディレクトリに、`config.yaml`という名前で設定を置く。
 
 ```sh
-cd deploy/quickstart
+git clone https://github.com/chinng-inta/flooding-web-search.git
+cd flooding-web-search/deploy/quickstart
 cp config.example.yaml config.yaml
 docker compose up -d
 docker compose exec fws fws status
-docker compose exec fws fws search -q 検索
+docker compose exec fws fws search -q ニュース
 ```
+
+WindowsではPowerShellを使う。Git Bashは`/etc/fws/config.yaml`のようなコンテナ内のパスをWindowsのパスに書き換えるため、このページの一部のコマンドが失敗する。Git Bashを使う場合は、先に`export MSYS_NO_PATHCONV=1`を実行する。
 
 ### 実行ファイルを使う場合
 
@@ -45,7 +48,7 @@ docker compose exec fws fws search -q 検索
 
 ```sh
 ./fws status
-./fws search -q 検索
+./fws search -q ニュース
 ```
 
 ### 日本語の辞書
@@ -64,6 +67,7 @@ docker compose exec fws fws search -q 検索
 
 - `connections`が2なら、両方の中継につながっている。1でも検索はできる。英国の予備が止まっているときも1になる。
 - 0のままなら、`docker compose logs fws`か、fwsdを動かしている端末のログを見る。会社や学校の回線では、米国の中継が使う8443番への接続が止められていることがある。設定を書き換えた場合は、`url`、`peer_id`、`auth_mode`の写し間違いも確かめる。
+- `hits`が空でも、`connections`が1以上なら故障とは限らない。その語に合うデータを、つながっているピアが持っていないことがある。別の語でも試す。
 - `partial=true`は、一部の結果が欠けていることを示す。期限内に届かなかった場合のほか、短い時間に続けて検索し、送信の上限（既定は1経路あたり毎秒5件、まとめて10件まで）を超えた場合にも出る。間隔をあけて検索し直す。
 
 検索の窓口は、自分のPCの中だけで開く。
