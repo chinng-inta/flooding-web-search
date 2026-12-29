@@ -6,7 +6,7 @@
 
 - DockerとDocker Composeを入れる（[公式の手順](https://docs.docker.com/engine/install/)）。
 - 8443/TCPへの接続を許可する。事業者側のファイアウォールも確認する。Dockerのポート公開は[UFWのルールを迂回する](https://docs.docker.com/engine/network/packet-filtering-firewalls/#docker-and-ufw)ので、UFWの設定だけで接続元を絞れるとは考えない。
-- 時計を合わせておく。検索の期限を時刻で送るため、ずれていると検索が期限切れになる。
+- 時計を合わせておく。検索は時計がずれていても動くが、相手がこの対策の入っていない版だと、2〜3秒のずれで検索が期限切れになる。証明書の検証とログの時刻にも、正しい時計が要る。
 
 以下は、このリポジトリの`deploy/relay`で実行する。
 

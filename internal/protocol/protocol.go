@@ -63,6 +63,7 @@ type Message struct {
 	Q               string        `json:"q,omitempty"`
 	TopK            int           `json:"top_k,omitempty"`
 	Deadline        time.Time     `json:"deadline,omitzero"`
+	RemainingMS     int64         `json:"remaining_ms,omitempty"`
 	HopsRemaining   int           `json:"hops_remaining,omitempty"`
 	Filters         index.Filters `json:"filters,omitzero"`
 	From            string        `json:"from,omitempty"`
@@ -73,6 +74,25 @@ type Message struct {
 }
 
 func Compatible(v string) bool { return v == Version } // MVP は未知のminorも受理しない。
+// StampRemainingは送信の直前に、期限までの残り時間を書き込む。
+func (m *Message) StampRemaining(now time.Time) {
+	if m.Type == "query" && !m.Deadline.IsZero() {
+		m.RemainingMS = max(1, m.Deadline.Sub(now).Milliseconds())
+	}
+}
+
+// LocalizeDeadlineは受信した検索の期限を、自分の時計での時刻に直す（ADR-0013）。
+// 送信元の時計で書かれた期限は、通信の遅れとして説明できる範囲でだけ使う。
+// 残り時間を送らない旧版の検索では、期限をそのまま使う。
+func (m *Message) LocalizeDeadline(now time.Time) {
+	if m.Type == "query" && m.RemainingMS > 0 && !m.Deadline.IsZero() {
+		latest := time.Duration(min(m.RemainingMS, config.MaxQueryRemaining.Milliseconds())) * time.Millisecond
+		earliest := latest - min(config.MaxQueryTransit, latest/4)
+		m.Deadline = now.Add(min(max(m.Deadline.Sub(now), earliest), latest))
+	}
+	m.RemainingMS = 0
+}
+
 func (m Message) ValidateQuery() error {
 	if m.Type != "query" {
 		return fmt.Errorf("queryではありません")
