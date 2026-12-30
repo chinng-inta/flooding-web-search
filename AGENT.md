@@ -39,12 +39,12 @@
 | # | 決定 | 備考 |
 |---|---|---|
 | D1 | 伝搬方式は **リレー間転送（限定フラッディング）**。各ピアは自索引のみを持つ | 索引・レコードの複製はしない |
-| D2 | 分類（Jev）は **クロールしたピアだけ** が呼ぶ。受信側で再分類しない | MVP 対象外 |
-| D3 | 各ピアは **クロールしないことを選べる**（Jev 不要） | `crawl` フラグ |
+| D2 | 分類は **クロールしたピアだけ** が呼ぶ。受信側で再分類しない | ADR-0015 |
+| D3 | 各ピアは **クロールしないことを選べる**（分類サービス不要） | `fws crawl` を使うかどうか |
 | D4 | 各ピアは **検索対象にならないことを選べる**（検索送信のみ） | `serve` フラグ |
 | D5 | 言語は **Go**、索引は **Bleve (BM25)**、通信は **WebSocket** | pure Go を維持する |
 | D6 | 通信層は `Transport` インターフェースで抽象化する。iroh-go は将来の差し替え候補 | cgo を MVP に持ち込まない |
-| D7 | 分類器は `Classifier` インターフェースで抽象化する。MVP は no-op 実装のみ | Jev / ローカル LLM はフェーズ 2 |
+| D7 | 分類器は `Classifier` インターフェースで抽象化する。Jev・OpenAI・Gemini から選べ、既定は使わない | ADR-0015 |
 | D8 | 公開ピアからNAT内の配下ピアへの押し下げは **1 段固定**。公開ピア起点も公開ピア間転送でホップを消費する | NAT内要求元から最初の公開ピアへの送信は消費しない |
 | D9 | `partial = !complete`、検索範囲は `coverage="bounded"` | ADR-0001 |
 | D10 | 認証は3.0の方向・相手・両nonce・モード・対応機能を含む署名。直接TLSはexporter、信頼プロキシは固定鍵必須。対応版の完全一致 | ADR-0002、ADR-0008 |
@@ -60,6 +60,8 @@
 | D20 | ライセンスはAGPL-3.0（`AGPL-3.0-only`）。ソースコードの入手先はビルド時に埋め込み、`fws version`・`fws status -detail`・起動ログに出す。公開ポートには加えない。依存を変えたら`THIRD_PARTY_LICENSES.txt`を作り直す | docs/license.md |
 | D21 | 日本語の辞書は配布物に入れず、最初の起動時に取得する。版とSHA-256を固定し、違う内容は使わない | ADR-0012 |
 | D22 | 検索の期限は時刻と残り時間の両方で送り、受信側は自分の時計で数える。時刻との差は500msまでを通信の遅れ、それを超える分を時計のずれとみなす | ADR-0013 |
+| D23 | AIエージェントの窓口は、標準入出力のMCP（`fws mcp`）とループバック限定のHTTP API。MCPのツールは読み取り専用とし、投入・削除・管理操作は出さない | ADR-0014 |
+| D24 | クロールは別コマンド `fws crawl` がJSONLを書き出すところまでを行い、fwsd には組み込まない。設定の `crawl` は `false` のまま。分類に失敗したページは書き出さない | ADR-0015 |
 
 ---
 
@@ -141,7 +143,7 @@
 ├── go.mod                   # module github.com/chinng-inta/flooding-web-search
 ├── cmd/
 │   ├── fwsd/                # ノードデーモン
-│   └── fws/                 # CLI（ingest / delete / search / keygen / status / health）
+│   └── fws/                 # CLI（ingest / delete / search / mcp / keygen / status / health）
 ├── internal/
 │   ├── alert/               # 証明書の監視、任意のWebhook通知
 │   ├── admission/           # 参加の受け付け（公開スイッチ、拒否・許可する鍵）
@@ -155,8 +157,10 @@
 │   ├── index/               # Index インターフェース
 │   │   └── bleve/           # Bleve 実装（BM25、日本語アナライザ）
 │   ├── node/                # ルーティング、dedup、資源制御、押し下げ・転送
+│   ├── mcpserver/           # AIエージェント用のMCP（fws mcp）
 │   ├── merge/               # URL 正規化、RRF
-│   ├── classifier/          # Classifier インターフェース + noop 実装
+│   ├── classifier/          # Classifier インターフェースと Jev・OpenAI・Gemini の実装
+│   ├── crawler/             # fws crawl の巡回、robots.txt、ページの解析、Web全体の巡回の記録
 │   ├── api/                 # ローカル HTTP API、死活、管理操作、/metrics
 │   ├── version/             # ソフトウェアの版
 │   └── record/              # ディレクトリレコード型、検証、JSONL 読み書き
@@ -170,14 +174,15 @@
 │   ├── privacy.md           # 検索語と公開される情報
 │   ├── content-policy.md    # 配る内容と削除の基準
 │   ├── relay.md             # VPSに公開ピアを置く手順
-│   ├── crawl-and-ingest.md  # Webクローラーの例と投入の手順
+│   ├── agents.md            # AIエージェントから使う手順（MCP、HTTP API）
+│   ├── crawl-and-ingest.md  # fws crawl と投入の手順
 │   ├── categories.md        # 分類の一覧（正本はtaxonomy/categories.json）
 │   ├── license.md           # ライセンスとソースコードの入手先
 │   ├── release.md           # 配布の手順
 │   ├── operations.md        # 死活、警告、停止、稼働中の更新、状態の一覧
 │   ├── protocol.md          # ワイヤプロトコル仕様（§6 を正とし、詳細を書く）
 │   └── adr/                 # Architecture Decision Records
-├── examples/crawler/        # 投入用JSONLを作るクローラーの例（fwsdには組み込まない）
+├── examples/crawl.yaml      # fws crawl の設定の見本
 ├── taxonomy/                # 分類の一覧の正本
 ├── testdata/
 │   └── sample.jsonl         # 投入用サンプル（数百件）
@@ -331,7 +336,7 @@ auth_modeはchallenge/hello/hello_ackの必須フィールドで、両端の設�
 | フィールド | 型 | アナライザ / 備考 |
 |---|---|---|
 | `canonical_url` | keyword | ドキュメント ID にも使う |
-| `title` | text | `ja`（kagome）。主言語サブタグがja以外なら `standard` |
+| `title` | text | `ja`（kagome。辞書にないカタカナの語は分けた語も加える、ADR-0016）。主言語サブタグがja以外なら `standard` |
 | `description` | text | 同上 |
 | `lang` | keyword | facet 可 |
 | `content_type` | keyword | facet 可 |

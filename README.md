@@ -27,6 +27,7 @@ Go＋Bleve（BM25）＋WebSocketで動く、中央検索サーバーを持たな
 | 公開ピアの証明書を取得し、自動更新する | [公開ピアの証明書](docs/tls-certificates.md) |
 | 死活の確認、警告、停止、稼働中の索引の更新、状態の一覧 | [運用](docs/operations.md) |
 | 分類の一覧を見る | [カテゴリの一覧](docs/categories.md) |
+| AIエージェントの検索手段にする（MCP、HTTP API） | [AIエージェントから使う](docs/agents.md) |
 | Webクローラーで集めて索引に入れる | [Webクローラーで集めて投入する](docs/crawl-and-ingest.md) |
 | 特定のページやサイトを除外する | [除外リストの運用手順](docs/exclusion-list.md) |
 | 旧版の索引を更新する | [索引の版を更新する](docs/index-migration.md) |
@@ -96,4 +97,4 @@ make e2e
 
 Windowsでは`python scripts/e2e.py`で同じE2Eを実行できます。毎回新しいvolumeへCLIで投入し、5ノード統合、公開/非公開起点のホップ0、via_hops=1、URL統合、混在言語、serve=false、応答停止、共有接続の継続、再接続、実WS三角、メトリクスの値を検証します。終了後は今回作成したプロジェクトとvolumeだけを削除します。`FWS_E2E_KEEP=1`で終了後もノードを残せます。
 
-`crawl`はMVPではfalse固定です。Jev・内蔵クローラ・カテゴリルーティング・動的ピア発見はフェーズ2です。検索対象はURL・タイトル・説明・分類メタデータで、本文全文は索引化も配布もしません。詳細は[設計](docs/design.md)、[プロトコル](docs/protocol.md)、[依存の選択理由](docs/dependencies.md)を参照してください。
+設定の`crawl`はfalse固定で、クロールは別コマンドの`fws crawl`で行います。fwsdの自動クロール・カテゴリルーティング・動的ピア発見はフェーズ2です。検索対象はURL・タイトル・説明・分類メタデータで、本文全文は索引化も配布もしません。詳細は[設計](docs/design.md)、[プロトコル](docs/protocol.md)、[依存の選択理由](docs/dependencies.md)を参照してください。

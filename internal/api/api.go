@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,8 +16,14 @@ import (
 
 	"github.com/chinng-inta/flooding-web-search/internal/node"
 	"github.com/chinng-inta/flooding-web-search/internal/transport"
+	"github.com/chinng-inta/flooding-web-search/taxonomy"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
+
+// openAPIは検索に使う窓口の定義。管理操作は載せない。
+//
+//go:embed openapi.json
+var openAPI []byte
 
 // Optionsは、nodeの外にある状態をAPIへ渡す。ゼロ値でも動く。
 type Options struct {
@@ -79,21 +86,21 @@ func Handler(n *node.Node, o Options) http.Handler {
 		if v.Has("top_k") {
 			o.TopK, err = strconv.Atoi(v.Get("top_k"))
 			if err != nil || o.TopK < 1 {
-				jsonResponse(w, 400, map[string]string{"error": "top_kが不正です"})
+				searchError(w, 400, errors.New("top_kが不正です"))
 				return
 			}
 		}
 		if v.Has("hops_remaining") {
 			o.Hops, err = strconv.Atoi(v.Get("hops_remaining"))
 			if err != nil {
-				jsonResponse(w, 400, map[string]string{"error": "hops_remainingが不正です"})
+				searchError(w, 400, errors.New("hops_remainingが不正です"))
 				return
 			}
 		}
 		if v.Has("timeout") {
 			o.Timeout, err = time.ParseDuration(v.Get("timeout"))
 			if err != nil || o.Timeout <= 0 {
-				jsonResponse(w, 400, map[string]string{"error": "timeoutが不正です"})
+				searchError(w, 400, errors.New("timeoutが不正です"))
 				return
 			}
 		}
@@ -108,10 +115,15 @@ func Handler(n *node.Node, o Options) http.Handler {
 			if errors.Is(err, node.ErrStopped) {
 				status = 503
 			}
-			jsonResponse(w, status, map[string]string{"error": err.Error()})
+			searchError(w, status, err)
 			return
 		}
 		jsonResponse(w, 200, resp)
+	})
+	mux.HandleFunc("GET /v1/categories", func(w http.ResponseWriter, r *http.Request) { jsonResponse(w, 200, taxonomy.Load()) })
+	mux.HandleFunc("GET /v1/openapi.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write(openAPI)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
@@ -136,6 +148,18 @@ func Handler(n *node.Node, o Options) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// searchErrorは、プログラムが対応を決めるためのcodeを、人が読むerrorに添える。
+func searchError(w http.ResponseWriter, status int, e error) {
+	code := "invalid_request"
+	switch status {
+	case http.StatusTooManyRequests:
+		code = "busy"
+	case http.StatusServiceUnavailable:
+		code = "shutting_down"
+	}
+	jsonResponse(w, status, map[string]string{"error": e.Error(), "code": code})
 }
 func jsonResponse(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

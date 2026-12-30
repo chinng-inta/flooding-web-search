@@ -1,0 +1,15 @@
+# fws crawlの設定の見本。手順はdocs/crawl-and-ingest.md。
+# 自分のものに書き換える。相手のサイトの運営者が、アクセスの主を確かめて連絡するために使う。
+agent: "my-crawler/1.0 (+https://www.example.net/bot)"
+
+sites:
+  - start: https://www.example.com/
+    limit: 50               # 取得するページ数の上限
+    delay: 5s               # 取得の間隔。1秒以上
+    categories: []          # 全ページに付ける分類。例: [/Technology]
+    description: false      # 転載してよい説明文だけtrueにする
+
+# 自動分類。none、jev、openai、geminiから選ぶ。
+# none以外では、ページのURL、題名、説明文、本文の冒頭を、そのサービスへ送る。
+classifier:
+  provider: none
