@@ -60,6 +60,7 @@
 | D20 | ライセンスはAGPL-3.0（`AGPL-3.0-only`）。ソースコードの入手先はビルド時に埋め込み、`fws version`・`fws status -detail`・起動ログに出す。公開ポートには加えない。依存を変えたら`THIRD_PARTY_LICENSES.txt`を作り直す | docs/license.md |
 | D21 | 日本語の辞書は配布物に入れず、最初の起動時に取得する。版とSHA-256を固定し、違う内容は使わない | ADR-0012 |
 | D22 | 検索の期限は時刻と残り時間の両方で送り、受信側は自分の時計で数える。時刻との差は500msまでを通信の遅れ、それを超える分を時計のずれとみなす | ADR-0013 |
+| D23 | AIエージェントの窓口は、標準入出力のMCP（`fws mcp`）とループバック限定のHTTP API。MCPのツールは読み取り専用とし、投入・削除・管理操作は出さない | ADR-0014 |
 
 ---
 
@@ -141,7 +142,7 @@
 ├── go.mod                   # module github.com/chinng-inta/flooding-web-search
 ├── cmd/
 │   ├── fwsd/                # ノードデーモン
-│   └── fws/                 # CLI（ingest / delete / search / keygen / status / health）
+│   └── fws/                 # CLI（ingest / delete / search / mcp / keygen / status / health）
 ├── internal/
 │   ├── alert/               # 証明書の監視、任意のWebhook通知
 │   ├── admission/           # 参加の受け付け（公開スイッチ、拒否・許可する鍵）
@@ -155,6 +156,7 @@
 │   ├── index/               # Index インターフェース
 │   │   └── bleve/           # Bleve 実装（BM25、日本語アナライザ）
 │   ├── node/                # ルーティング、dedup、資源制御、押し下げ・転送
+│   ├── mcpserver/           # AIエージェント用のMCP（fws mcp）
 │   ├── merge/               # URL 正規化、RRF
 │   ├── classifier/          # Classifier インターフェース + noop 実装
 │   ├── api/                 # ローカル HTTP API、死活、管理操作、/metrics
@@ -170,6 +172,7 @@
 │   ├── privacy.md           # 検索語と公開される情報
 │   ├── content-policy.md    # 配る内容と削除の基準
 │   ├── relay.md             # VPSに公開ピアを置く手順
+│   ├── agents.md            # AIエージェントから使う手順（MCP、HTTP API）
 │   ├── crawl-and-ingest.md  # Webクローラーの例と投入の手順
 │   ├── categories.md        # 分類の一覧（正本はtaxonomy/categories.json）
 │   ├── license.md           # ライセンスとソースコードの入手先

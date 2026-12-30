@@ -1,0 +1,354 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "flooding-web-search ローカルAPI",
+    "version": "1",
+    "license": {
+      "name": "AGPL-3.0-only",
+      "identifier": "AGPL-3.0-only"
+    },
+    "description": "稼働中のfwsdに検索を頼む窓口。ループバックIPからだけ使える。検索語は見知らぬ参加者のピアに平文で届くので、個人情報や秘密の値を入れない。結果は参加者が登録したもので、正しさは確認されていない。"
+  },
+  "paths": {
+    "/v1/search": {
+      "get": {
+        "operationId": "search",
+        "summary": "参加者の索引からWebページを探す",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "検索語。4096バイトまで",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          },
+          {
+            "name": "top_k",
+            "in": "query",
+            "description": "返す件数。省略時はfwsdの設定に従う（既定20）",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "description": "言語で絞る。jaはja-JPも含む。繰り返すと、いずれかに一致",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "分類で絞る。/Technologyは下位も含む。繰り返すと、いずれかに一致",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "hops_remaining",
+            "in": "query",
+            "description": "公開ピアの間で転送する回数。省略時はfwsdの設定に従う（既定2）",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            }
+          },
+          {
+            "name": "timeout",
+            "in": "query",
+            "description": "検索の期限。Goの期間の書式。fwsdの設定（既定3s）より長くはできない",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "2s",
+                "500ms"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "検索結果。0件でも200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "条件の誤り（invalid_request）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "混雑（busy）。間隔をあけてやり直す",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "停止処理中（shutting_down）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/categories": {
+      "get": {
+        "operationId": "listCategories",
+        "summary": "分類の一覧",
+        "responses": {
+          "200": {
+            "description": "分類のパスと説明",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "version",
+                    "categories"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "categories": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/status": {
+      "get": {
+        "operationId": "status",
+        "summary": "自分のピアの状態",
+        "responses": {
+          "200": {
+            "description": "状態",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "peer_id",
+                    "public",
+                    "serve",
+                    "connections"
+                  ],
+                  "properties": {
+                    "peer_id": {
+                      "type": "string"
+                    },
+                    "public": {
+                      "type": "boolean"
+                    },
+                    "serve": {
+                      "type": "boolean"
+                    },
+                    "connections": {
+                      "type": "integer",
+                      "description": "接続中のピアの数。0なら自分の索引だけを検索する"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error",
+          "code"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "人が読む説明"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_request",
+              "busy",
+              "shutting_down"
+            ]
+          }
+        }
+      },
+      "SearchResponse": {
+        "type": "object",
+        "required": [
+          "query_id",
+          "hits",
+          "partial",
+          "complete",
+          "coverage",
+          "missing_hits",
+          "elapsed_ms",
+          "stats"
+        ],
+        "properties": {
+          "query_id": {
+            "type": "string"
+          },
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Hit"
+            }
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "trueなら一部のピアの結果が欠けている"
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "partialの逆"
+          },
+          "coverage": {
+            "type": "string",
+            "description": "常にbounded。検索できるのは、つながっているピアの一部だけ"
+          },
+          "missing_hits": {
+            "type": "integer",
+            "description": "途中で失われたことが分かっている結果の件数"
+          },
+          "elapsed_ms": {
+            "type": "integer"
+          },
+          "stats": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "Hit": {
+        "type": "object",
+        "required": [
+          "url",
+          "title",
+          "description",
+          "score",
+          "rank",
+          "peer_id",
+          "via_hops",
+          "sources"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "canonical_url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "rank": {
+            "type": "integer"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "peer_id": {
+            "type": "string",
+            "description": "結果を返したピアの公開鍵"
+          },
+          "via_hops": {
+            "type": "integer"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "peer_id",
+                "via_hops",
+                "rank",
+                "trusted"
+              ],
+              "properties": {
+                "peer_id": {
+                  "type": "string"
+                },
+                "via_hops": {
+                  "type": "integer"
+                },
+                "rank": {
+                  "type": "integer"
+                },
+                "trusted": {
+                  "type": "boolean",
+                  "description": "利用者が信頼すると設定したピア、または自分の索引か"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

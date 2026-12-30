@@ -8,6 +8,8 @@ BM25は[公式Bleveのテスト](https://github.com/blevesearch/bleve/blob/v2.5.
 
 BleveのmoduleにはFaiss等が推移依存として現れるが、vectorsビルドタグを有効にせず、`CGO_ENABLED=0`でdaemonとCLIをビルドする。race detectorの検査時だけGoの要件でCGO_ENABLED=1を使用する。MVPの出荷バイナリにはcgoを使わない。
 
+MCPサーバー（`fws mcp`）には[公式のGo SDK](https://github.com/modelcontextprotocol/go-sdk) v1.9.1と、引数の制約を書くための`google/jsonschema-go`を使う。仕様の版ごとの違いを自作で追わないため（[ADR-0014](adr/0014-agent-interface.md)）。
+
 ユーザーの指示に従い、commit/pushは手動作業として残す。
 
 URLの国際化ドメイン正規化には新たに追加した`golang.org/x/net` v0.43.0のidnaを使用する。`golang.org/x/text`も関連依存として新規追加した。手書きPunycodeの誤りを避ける。pure Goを維持する。`make build`は全パッケージをビルドし、実際のcmd依存グラフにgo-faissが含まれないことも検査する。

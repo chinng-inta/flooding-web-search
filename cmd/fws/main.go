@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/chinng-inta/flooding-web-search/internal/api"
@@ -20,9 +21,11 @@ import (
 	"github.com/chinng-inta/flooding-web-search/internal/exclusion"
 	"github.com/chinng-inta/flooding-web-search/internal/identity"
 	idx "github.com/chinng-inta/flooding-web-search/internal/index/bleve"
+	"github.com/chinng-inta/flooding-web-search/internal/mcpserver"
 	"github.com/chinng-inta/flooding-web-search/internal/protocol"
 	"github.com/chinng-inta/flooding-web-search/internal/record"
 	"github.com/chinng-inta/flooding-web-search/internal/version"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func client(endpoint string) (*http.Client, error) {
@@ -105,7 +108,7 @@ func admin(c config.Config, path, kind string, body []byte) error {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("使い方: fws ingest|delete|search|keygen|dictionary|status|health|metrics|version")
+		return fmt.Errorf("使い方: fws ingest|delete|search|mcp|keygen|dictionary|status|health|metrics|version")
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -247,6 +250,21 @@ func run(args []string) error {
 			v.Set("category", *category)
 		}
 		return get(*endpoint, "/v1/search?"+v.Encode())
+	case "mcp":
+		endpoint := f.String("api", "http://127.0.0.1:8080", "ローカルAPI")
+		if e := f.Parse(args[1:]); e != nil {
+			return e
+		}
+		c, e := client(*endpoint)
+		if e != nil {
+			return e
+		}
+		s, e := mcpserver.New(strings.TrimRight(*endpoint, "/"), c)
+		if e != nil {
+			return e
+		}
+		// 標準出力はMCPの通信だけに使う。標準入力が閉じたら終わる。
+		return s.Run(context.Background(), &mcp.StdioTransport{})
 	case "status", "metrics":
 		endpoint := f.String("api", "http://127.0.0.1:8080", "ローカルAPI")
 		var detail *bool
