@@ -49,6 +49,12 @@ type Admin struct {
 	TokenFile string `yaml:"token_file"`
 }
 
+// MCPは、AIエージェントがHTTPで使う窓口。listenが空なら待ち受けない。
+type MCP struct {
+	Listen    string `yaml:"listen"`
+	TokenFile string `yaml:"token_file"`
+}
+
 // Alertsは運用上の警告の扱い。webhook_urlが空なら外部へ何も送らない。
 type Alerts struct {
 	WebhookURL string `yaml:"webhook_url"`
@@ -154,6 +160,7 @@ type Config struct {
 	Alerts              Alerts    `yaml:"alerts"`
 	Admin               Admin     `yaml:"admin"`
 	Exclusion           Exclusion `yaml:"exclusion"`
+	MCP                 MCP       `yaml:"mcp"`
 }
 
 func Defaults() Config {
@@ -208,6 +215,14 @@ func (c Config) AdminTokenPath() string {
 		return c.Admin.TokenFile
 	}
 	return filepath.Join(filepath.Dir(c.KeyPath), "admin.token")
+}
+
+// MCPTokenPathはMCPの合言葉の保存先。なければ起動時に作り、以後は変えない。
+func (c Config) MCPTokenPath() string {
+	if c.MCP.Listen == "" || c.MCP.TokenFile != "" {
+		return c.MCP.TokenFile
+	}
+	return filepath.Join(filepath.Dir(c.KeyPath), "mcp.token")
 }
 
 // DictionaryPathは日本語の辞書の保存先。既定では、書き込める場所である索引の隣に置く。
@@ -282,6 +297,11 @@ func (c Config) Validate() error {
 	ip := net.ParseIP(host)
 	if ip == nil || !ip.IsLoopback() {
 		return fmt.Errorf("api_listenはループバックIPに限定してください")
+	}
+	if c.MCP.Listen != "" {
+		if _, _, e := net.SplitHostPort(c.MCP.Listen); e != nil {
+			return fmt.Errorf("mcp.listen: %w", e)
+		}
 	}
 	if c.Public {
 		if _, _, err = net.SplitHostPort(c.Listen); err != nil {

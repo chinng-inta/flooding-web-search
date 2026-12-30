@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -18,6 +21,7 @@ import (
 	"github.com/chinng-inta/flooding-web-search/internal/exclusion"
 	"github.com/chinng-inta/flooding-web-search/internal/identity"
 	idx "github.com/chinng-inta/flooding-web-search/internal/index/bleve"
+	"github.com/chinng-inta/flooding-web-search/internal/mcpserver"
 	"github.com/chinng-inta/flooding-web-search/internal/node"
 	"github.com/chinng-inta/flooding-web-search/internal/record"
 	"github.com/chinng-inta/flooding-web-search/internal/transport"
@@ -111,7 +115,7 @@ func run(stop context.Context, path string) error {
 			}
 		}
 	}()
-	errs := make(chan error, 1)
+	errs := make(chan error, 2)
 	options := api.Options{NotReady: func() []string { return notReady(c, t) }}
 	options.Certificate = func() *api.Certificate {
 		s, ok := t.Certificate(false)
@@ -131,6 +135,29 @@ func run(stop context.Context, path string) error {
 	defer stopAPI()
 	apiDone := make(chan error, 1)
 	go func() { apiDone <- api.Serve(apiCtx, c.APIListen, n, options) }()
+	mcpDone := make(chan struct{})
+	if c.MCP.Listen == "" {
+		close(mcpDone)
+	} else {
+		h, e := mcpHandler(c)
+		if e != nil {
+			return e
+		}
+		l, e := net.Listen("tcp", c.MCP.Listen)
+		if e != nil {
+			return fmt.Errorf("mcp.listen: %w", e)
+		}
+		if ip := l.Addr().(*net.TCPAddr).IP; !ip.IsLoopback() {
+			slog.Warn("MCPを暗号化せずに待ち受ける。検索語と合言葉は、同じネットワークから読み取られうる", "listen", l.Addr().String(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
+		}
+		slog.Info("MCPの待ち受けを開始", "listen", l.Addr().String(), "path", mcpserver.Path, "token_file", c.MCPTokenPath(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
+		go func() {
+			defer close(mcpDone)
+			if e := mcpserver.Serve(apiCtx, l, h); e != nil {
+				errs <- e
+			}
+		}()
+	}
 	if c.Public {
 		go func() { errs <- t.Listen(ctx, c.Listen, n) }()
 	}
@@ -175,11 +202,26 @@ func run(stop context.Context, path string) error {
 	t.Shutdown()
 	n.Close()
 	stopAPI()
+	<-mcpDone
 	if apiRunning {
 		<-apiDone
 	}
 	slog.Info("停止処理を完了", "remaining", remaining, "elapsed_ms", time.Since(started).Milliseconds(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
 	return e
+}
+
+// mcpHandlerは、このfwsdのローカルAPIに検索を頼むMCPの窓口を作る。
+func mcpHandler(c config.Config) (http.Handler, error) {
+	token, e := mcpserver.LoadToken(c.MCPTokenPath())
+	if e != nil {
+		return nil, e
+	}
+	client := &http.Client{Transport: &http.Transport{}}
+	s, e := mcpserver.New("http://"+c.APIListen, client)
+	if e != nil {
+		return nil, e
+	}
+	return mcpserver.Handler(s, token), nil
 }
 
 var errUnexpectedStop = errors.New("サーバーが予期せず停止しました")

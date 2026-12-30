@@ -19,6 +19,7 @@ func (c Config) checkPaths(configPath string) error {
 	for _, e := range []entry{
 		{"key_path", c.KeyPath, true},
 		{"admin.token_file", c.AdminTokenPath(), true},
+		{"mcp.token_file", c.MCPTokenPath(), true},
 		{"admission.state_file", c.StandingPath(), true},
 		{"dictionary_file", c.DictionaryPath(), true},
 		{"設定ファイル", configPath, false},
