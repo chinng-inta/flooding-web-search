@@ -218,6 +218,25 @@ func TestWebWikipedia(t *testing.T) {
 	}
 }
 
+func TestSiteNameOnly(t *testing.T) {
+	for _, c := range []struct {
+		url, title string
+		want       bool
+	}{
+		{"https://trove.nla.gov.au/people/1", "Trove", true},
+		{"https://www.youtube.com/watch?v=x", " - YouTube", true},
+		{"http://www.indiavarta.com/a.asp?ID=1", "indiavarta.com", true},
+		{"https://e.test/a", "…", true},
+		{"https://www.youtube.com/", "YouTube", false},
+		{"https://e.co.jp/ja/index.html", "E", false},
+		{"https://www.youtube.com/watch?v=x", "猫 - YouTube", false},
+	} {
+		if siteNameOnly(c.url, c.title) != c.want {
+			t.Error(c)
+		}
+	}
+}
+
 func TestWebConfig(t *testing.T) {
 	jev := classifier.Config{Provider: "jev"}
 	ok := Web{Seeds: []string{"https://e.test"}, State: "x"}

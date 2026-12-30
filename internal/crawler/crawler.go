@@ -340,6 +340,10 @@ func (v *visit) save(ctx context.Context, target, base string, p page) error {
 		v.report.Skipped["duplicate"]++
 		return nil
 	}
+	if v.web && siteNameOnly(target, rec.Title) {
+		v.report.Skipped["useless"]++
+		return nil
+	}
 	result, e := v.classifier.Classify(ctx, classifier.Input{URL: target, Title: rec.Title, Description: description, Text: clip(p.text, maxTextBytes)})
 	v.mu.Lock()
 	defer v.mu.Unlock()

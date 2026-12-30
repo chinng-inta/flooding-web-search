@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/chinng-inta/flooding-web-search/internal/record"
 )
@@ -274,4 +275,33 @@ func (c *Crawler) wikipedia(ctx context.Context, language string) ([]string, err
 		}
 	}
 	return out, nil
+}
+
+var homePath = regexp.MustCompile(`^/([a-z]{2}(-[a-z]{2})?/?)?(index\.[a-z]+)?$`)
+
+// siteNameOnlyは、トップページ以外なのに、題名がサイトの名前だけで、内容が分からないページかを返す。
+func siteNameOnly(target, title string) bool {
+	u, e := url.Parse(target)
+	if e != nil || u.RawQuery == "" && (u.Path == "" || homePath.MatchString(strings.ToLower(u.Path))) {
+		return false
+	}
+	only := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, s)
+	}
+	name, host := only(title), strings.TrimPrefix(u.Hostname(), "www.")
+	if name == "" || name == only(host) {
+		return true
+	}
+	labels := strings.Split(host, ".")
+	for _, l := range labels[:len(labels)-1] {
+		if name == only(l) {
+			return true
+		}
+	}
+	return false
 }
