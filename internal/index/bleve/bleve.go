@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	b "github.com/blevesearch/bleve/v2"
 	_ "github.com/blevesearch/bleve/v2/analysis/analyzer/custom"
@@ -25,6 +26,7 @@ import (
 type Store struct {
 	db   b.Index
 	peer string
+	ja   *japanese
 	// 始めた書き込みと終えた書き込みの数。検索と重なったかを調べる。
 	started, finished atomic.Uint64
 }
@@ -122,7 +124,12 @@ func Open(path, peer string) (*Store, error) {
 		_ = db.Close()
 		return nil, e
 	}
-	return &Store{db: db, peer: peer}, nil
+	ja, e := newJapanese()
+	if e != nil {
+		_ = db.Close()
+		return nil, e
+	}
+	return &Store{db: db, peer: peer, ja: ja}, nil
 }
 
 // filterValuesは書き方をそろえ、空の指定と重複を除く。残らなければ、絞り込みの指定なしとして扱う。
@@ -274,14 +281,60 @@ func (s *Store) read(ctx context.Context, req *b.SearchRequest) (*b.SearchResult
 		before = after
 	}
 }
+
+// 1回の検索で前方一致にする語の数の上限。候補の数だけ手間がかかるため。
+const maxPrefixes = 5
+
+// japaneseQueryは、すべての語を含む文書を探す。辞書にないカタカナの語は、次のどれかで当たりとする。
+// 語そのもの、分けた語のすべて、語で始まるカタカナの語（「サイバー」で「サイバーセキュリティ」）。
+// 辞書にある語は前方一致にしない。「インド」で「インドネシア」が当たるのを防ぐ。
+func japaneseQuery(words []word, field string) query.Query {
+	term := func(s string) query.Query {
+		t := b.NewTermQuery(s)
+		t.SetField(field)
+		return t
+	}
+	var all []query.Query
+	prefixes := 0
+	for _, w := range words {
+		any := []query.Query{term(w.term)}
+		if len(w.parts) > 0 && !slices.ContainsFunc(w.parts, func(p part) bool { return utf8.RuneCountInString(p.term) < 2 }) {
+			var parts []query.Query
+			for _, p := range w.parts {
+				parts = append(parts, term(p.term))
+			}
+			any = append(any, b.NewConjunctionQuery(parts...))
+		}
+		if w.unknown && katakana(w.term) && utf8.RuneCountInString(w.term) >= 3 && prefixes < maxPrefixes {
+			prefixes++
+			p := b.NewPrefixQuery(w.term)
+			p.SetField(field)
+			any = append(any, p)
+		}
+		if len(any) == 1 {
+			all = append(all, any[0])
+		} else {
+			all = append(all, b.NewDisjunctionQuery(any...))
+		}
+	}
+	if len(all) == 0 {
+		return b.NewMatchNoneQuery()
+	}
+	return b.NewConjunctionQuery(all...)
+}
 func (s *Store) Search(ctx context.Context, q index.Query) ([]index.Hit, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
 	var branches []query.Query
+	words := s.ja.words(q.Text)
 	for _, a := range []string{"standard", "ja"} {
 		var text []query.Query
 		for _, field := range []string{"title", "description"} {
+			if a == "ja" {
+				text = append(text, japaneseQuery(words, field))
+				continue
+			}
 			m := b.NewMatchQuery(q.Text)
 			m.SetField(field)
 			m.Analyzer = a

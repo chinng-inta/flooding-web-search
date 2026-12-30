@@ -31,7 +31,7 @@ NAT内要求元は自索引を検索し、接続中の全公開ピアへ同じUL
 
 ## 索引とランキング
 
-BleveのScoringModelをBM25に設定する。主言語サブタグjaの文書はKagome形態素解析、その他はstandardを使う。jaはja文書だけ、standardはそれ以外だけを検索し、ASCIIの二重加点を防ぐ。空白・句読点などをKagome索引語から外し、α・β・全角英字は保持し、フィルタboostは0とする。言語は小文字化したタグの完全一致または指定タグ+「-」のprefix、カテゴリは完全一致または部分木のprefixで絞る。term vectorsは保存しない。stored fieldsはURL・タイトル・説明のみで、言語とカテゴリを検索結果へ戻すための小さなローカルメタデータはBleveのinternal KVへ同じbatchで保存する。
+BleveのScoringModelをBM25に設定する。主言語サブタグjaの文書はKagome形態素解析、その他はstandardを使う。辞書にない続いたカタカナは、元の語に加えて分けた語も入れる（[ADR-0016](adr/0016-katakana-compounds.md)）。jaはja文書だけ、standardはそれ以外だけを検索し、ASCIIの二重加点を防ぐ。空白・句読点などをKagome索引語から外し、α・β・全角英字は保持し、フィルタboostは0とする。言語は小文字化したタグの完全一致または指定タグ+「-」のprefix、カテゴリは完全一致または部分木のprefixで絞る。term vectorsは保存しない。stored fieldsはURL・タイトル・説明のみで、言語とカテゴリを検索結果へ戻すための小さなローカルメタデータはBleveのinternal KVへ同じbatchで保存する。
 
 スコアをピア間で直接比較せず、`Σ 1/(60+rank)`でRRFを計算する。同一originのcanonical_url（それ以外はurl）の正規化キー・同じ出所ピアの重複再送は1回だけ加点し、複数ピアの出所はsourcesに保存する。ピアごとに加点するのは、検索した側が`ranking.trusted_peers`で指定した鍵と自分の索引だけ。それ以外は、同じURLにつき最も良い順位の1件分を全員で1回、重み0.9を掛けて加点する。鍵を増やしても点は増えない。信頼する出所のない結果は、上位の半分、1ピアでは4分の1までとし、超過分は後ろへ回して余った枠を埋める。別々のURLを大量に並べる攻撃は、信頼する出所の結果が少ないと防げない。詳細は[ADR-0009](adr/0009-trust-aware-ranking.md)。
 

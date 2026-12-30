@@ -336,7 +336,7 @@ auth_modeはchallenge/hello/hello_ackの必須フィールドで、両端の設�
 | フィールド | 型 | アナライザ / 備考 |
 |---|---|---|
 | `canonical_url` | keyword | ドキュメント ID にも使う |
-| `title` | text | `ja`（kagome）。主言語サブタグがja以外なら `standard` |
+| `title` | text | `ja`（kagome。辞書にないカタカナの語は分けた語も加える、ADR-0016）。主言語サブタグがja以外なら `standard` |
 | `description` | text | 同上 |
 | `lang` | keyword | facet 可 |
 | `content_type` | keyword | facet 可 |
