@@ -164,6 +164,6 @@ docker compose up -d
 
 ## 次に読むもの
 
-- AIエージェントの検索手段にする：[AIエージェントから使う](agents.md)
+- ClaudeなどのAIエージェントの検索手段にする：[MCPでつなぐ](mcp.md)、[AIエージェントから使う](agents.md)
 - 自分のサイトのデータを集めて投入する：[Webクローラーで集める](crawl-and-ingest.md)
 - 自分で中継（公開ピア）を置く：[VPSに置く](relay.md)、[証明書](tls-certificates.md)、[プロキシ公開](proxy.md)、[Northflank](northflank.md)

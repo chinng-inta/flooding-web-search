@@ -19,8 +19,8 @@
 
 ### AIエージェント
 
-- MCPサーバー`fws mcp`。稼働中のピアを、AIエージェントの検索手段にする（[手順](docs/agents.md)）。
-- `fwsd`にHTTPのMCPの窓口。別のPCのAIエージェントから、1台のピアを使える。既定では無効で、合言葉が要る（[手順](docs/agents.md#別のpcのピアを使うhttp)）。
+- MCPサーバー`fws mcp`。稼働中のピアを、AIエージェントの検索手段にする（[手順](docs/mcp.md)）。
+- `fwsd`にHTTPのMCPの窓口。別のPCのAIエージェントから、1台のピアを使える。既定では無効で、合言葉が要る（[手順](docs/mcp.md#別のpcのピアを使う)）。
 - ローカルのHTTP APIに、エラーの種別`code`、分類の一覧`/v1/categories`、OpenAPIの定義`/v1/openapi.json`を加えた。
 
 ### データの収集

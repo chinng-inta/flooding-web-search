@@ -43,7 +43,7 @@ limits:
 # 稼働中の管理操作に使う合言葉の保存先。省略時はkey_pathと同じディレクトリのadmin.token。
 # admin:
 #   token_file: /run/fws/admin.token
-# AIエージェントがHTTPで使うMCPの窓口（docs/agents.md）。省略時は待ち受けない。
+# AIエージェントがHTTPで使うMCPの窓口（docs/mcp.md）。省略時は待ち受けない。
 # 合言葉はkey_pathと同じディレクトリのmcp.tokenに作る。通信は暗号化しない。
 # mcp:
 #   listen: 127.0.0.1:8090
