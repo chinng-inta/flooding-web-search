@@ -431,7 +431,12 @@ func TestRelayTimeoutIsNotRecordedAsFailure(t *testing.T) {
 			t.Fatalf("中継ピアの時間切れを減点: %v", bad)
 		}
 	}
-	if _, bad := standingOf(p, slow.PeerID); bad < 0.9 {
+	// Aの検索は自分の期限で戻る。PCが混み合うと、Pが時間切れを記録するのはその後になる。
+	_, bad := standingOf(p, slow.PeerID)
+	for end := time.Now().Add(5 * time.Second); bad < 0.9 && time.Now().Before(end); _, bad = standingOf(p, slow.PeerID) {
+		time.Sleep(time.Millisecond)
+	}
+	if bad < 0.9 {
 		t.Fatalf("配下ピアの時間切れを記録していない: %v", bad)
 	}
 }

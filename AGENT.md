@@ -174,7 +174,8 @@
 │   ├── privacy.md           # 検索語と公開される情報
 │   ├── content-policy.md    # 配る内容と削除の基準
 │   ├── relay.md             # VPSに公開ピアを置く手順
-│   ├── agents.md            # AIエージェントから使う手順（MCP、HTTP API）
+│   ├── agents.md            # AIエージェントから使うときの注意と、ツール・HTTP APIの内容
+│   ├── mcp.md               # MCPでつなぐ手順
 │   ├── crawl-and-ingest.md  # fws crawl と投入の手順
 │   ├── categories.md        # 分類の一覧（正本はtaxonomy/categories.json）
 │   ├── license.md           # ライセンスとソースコードの入手先

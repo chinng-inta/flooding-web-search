@@ -1,6 +1,6 @@
 # AIエージェントから使う
 
-稼働中の自分のピアを、AIエージェントの検索手段にする。[MCP](https://modelcontextprotocol.io/)に対応したエージェントは`fws mcp`を、それ以外のプログラムはローカルのHTTP APIを使う。先に[はじめに](getting-started.md)の手順でピアを動かしておく。
+稼働中の自分のピアを、AIエージェントの検索手段にする。[MCP](https://modelcontextprotocol.io/)に対応したエージェントはMCPを、それ以外のプログラムはローカルのHTTP APIを使う。先に[はじめに](getting-started.md)の手順でピアを動かしておく。
 
 ## 使う前に
 
@@ -14,61 +14,7 @@
 
 ## MCP
 
-`fws mcp`は、標準入出力で通信するMCPサーバー。エージェントが必要なときに起動し、稼働中のfwsdへ検索を頼む。`fws mcp`はポートを開かず、索引、鍵、管理用の合言葉には触れない。
-
-実行ファイルを使う場合の設定例。`command`は`fws`の絶対パスにする。
-
-```json
-{
-  "mcpServers": {
-    "fws": {"command": "/opt/fws/fws", "args": ["mcp"]}
-  }
-}
-```
-
-Dockerを使う場合は、ピアのコンテナの中で動かす。`-f`は、使っている`compose.yaml`の絶対パスにする。`-T`を忘れると通信できない。
-
-```json
-{
-  "mcpServers": {
-    "fws": {
-      "command": "docker",
-      "args": ["compose", "-f", "/opt/flooding-web-search/deploy/quickstart/compose.yaml", "exec", "-T", "fws", "fws", "mcp"]
-    }
-  }
-}
-```
-
-設定を置く場所と書式は、エージェントによって違う。`api_listen`を変えた場合は、`mcp`の後に`-api http://127.0.0.1:18080`のように付ける。
-
-### 別のPCのピアを使う（HTTP）
-
-1台のピアを、複数のPCのエージェントから使える。エージェントのPCに、`fws`もピアも要らない。ピアの設定に次を加えて再起動する。
-
-```yaml
-mcp:
-  listen: 0.0.0.0:8090
-```
-
-合言葉が、`key_path`と同じディレクトリの`mcp.token`に作られる。合言葉を知る人は、このピアを通して検索できる。変えるには、ファイルを消して再起動する。Dockerでは、`compose.yaml`でポート8090も公開する。
-
-**通信は暗号化されない。** 検索語と合言葉は、同じネットワークから読み取られうる。家庭内などの信頼できるLANだけで使い、ルーターでポートを開けない。外から使う場合は、`listen`を`127.0.0.1:8090`などにし、HTTPSを終端するプロキシを前に置く。
-
-HTTPのMCPに直接つなげるエージェントには、URL`http://ピアのIP:8090/mcp`と、ヘッダー`Authorization: Bearer 合言葉`を設定する。
-
-Claudeのデスクトップアプリの「カスタムコネクタ」は、[Anthropicのサーバーから接続する](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)ため、LANのピアには届かない。代わりに、Node.js 18以上を入れたPCで[mcp-remote](https://github.com/geelen/mcp-remote)を使う。アプリの起動中は、小さな中継のプロセスが動く。
-
-```json
-{
-  "mcpServers": {
-    "fws": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "http://192.0.2.10:8090/mcp", "--transport", "http-only", "--allow-http", "--header", "Authorization:${AUTH_HEADER}"],
-      "env": {"AUTH_HEADER": "Bearer 合言葉"}
-    }
-  }
-}
-```
+つなぎ方は[MCPでつなぐ](mcp.md)を参照。同じPCのピアには`fws mcp`で、別のPCのピアにはHTTPでつなぐ。使えるツールはどちらも同じで、索引、鍵、管理用の合言葉には触れない。
 
 ### ツール
 
