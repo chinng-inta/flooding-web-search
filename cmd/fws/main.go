@@ -11,12 +11,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/chinng-inta/flooding-web-search/internal/api"
 	"github.com/chinng-inta/flooding-web-search/internal/config"
+	"github.com/chinng-inta/flooding-web-search/internal/crawler"
 	"github.com/chinng-inta/flooding-web-search/internal/dictionary"
 	"github.com/chinng-inta/flooding-web-search/internal/exclusion"
 	"github.com/chinng-inta/flooding-web-search/internal/identity"
@@ -106,12 +109,62 @@ func admin(c config.Config, path, kind string, body []byte) error {
 	}
 	return show(h.Do(req))
 }
+
+// crawlは、書き出しながら巡回し、サイトごとの結果を標準エラー出力に出す。途中で止まっても、書き出した分は残る。
+func crawl(path, out string) error {
+	c, e := crawler.Load(path)
+	if e != nil {
+		return e
+	}
+	cl, e := c.NewClassifier()
+	if e != nil {
+		return e
+	}
+	w := os.Stdout
+	if out != "-" {
+		if w, e = os.Create(out); e != nil {
+			return e
+		}
+		defer w.Close()
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	reports, e := crawler.New(c, cl).Run(ctx, func(r record.Record) error { return enc.Encode(r) })
+	records, failed := 0, 0
+	for _, r := range reports {
+		records += r.Records
+		if r.Error != "" {
+			failed++
+		}
+		b, _ := json.Marshal(r)
+		fmt.Fprintln(os.Stderr, string(b))
+	}
+	if e == nil && out != "-" {
+		e = w.Close()
+	}
+	if e == nil && records == 0 && failed > 0 {
+		e = fmt.Errorf("どのサイトからも書き出せませんでした")
+	}
+	return e
+}
 func run(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("使い方: fws ingest|delete|search|mcp|keygen|dictionary|status|health|metrics|version")
+		return fmt.Errorf("使い方: fws crawl|ingest|delete|search|mcp|keygen|dictionary|status|health|metrics|version")
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
+	case "crawl":
+		cfg := f.String("config", "crawl.yaml", "巡回の設定ファイル")
+		out := f.String("out", "", "書き出すJSONLファイル。-なら標準出力")
+		if e := f.Parse(args[1:]); e != nil {
+			return e
+		}
+		if *out == "" {
+			return fmt.Errorf("-outは必須です")
+		}
+		return crawl(*cfg, *out)
 	case "ingest", "delete":
 		cfg := f.String("config", "config.yaml", "設定ファイル")
 		file := f.String("file", "", "JSONLファイル。-なら標準入力")

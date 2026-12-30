@@ -1,45 +1,83 @@
 # Webクローラーで集めて投入する
 
-自分のサイトなどのページから題名とURLを集め、自分のピアの索引に入れるまでの例。fwsd自体はクロールしない。JSONLを作れれば、どのクローラーでも使える。
-
-例の[crawl.py](../examples/crawler/crawl.py)は、1つのサイトだけを1ページずつ巡回する小さなスクリプト。Python 3.10以上で動き、追加のパッケージは要らない。
+自分のサイトなどのページから題名とURLを集め、自分のピアの索引に入れるまでの手順。集めるのは`fws crawl`、入れるのは`fws ingest`で、fwsdが自動でクロールすることはない。JSONLを作れれば、ほかのクローラーでも使える。
 
 ## 始める前に
 
 - **自分が管理するサイトか、クロールを認めているサイトを対象にする。** robots.txtで許可されていても、利用規約で自動取得を断っているサイトは対象にしない。
 - 提供するピア（`serve: true`）に入れたデータは、誰の検索にも出る。社内のページや、URLを知る人だけに見せているページを入れない。[配る内容と削除の基準](content-policy.md)も読む。
-- 説明文は、転載してよいものだけを入れる。迷う場合は`--no-description`を付け、題名とURLだけにする。
+- 説明文は、転載してよいサイトだけで`description: true`にする。省略すると、題名とURLだけを書き出す。
 
 ## 1. 集める
 
-リポジトリのルートで実行する。URLと、`--agent`の名前と連絡先は、自分のものに置き換える。相手のサイトの運営者が、アクセスの主を確かめて連絡できるようにするため。
+[見本](../examples/crawl.yaml)を`crawl.yaml`として保存し、`agent`とサイトを自分のものに書き換える。`agent`は、相手のサイトの運営者が、アクセスの主を確かめて連絡できるようにするためのもの。
+
+```yaml
+agent: "my-crawler/1.0 (+https://www.example.net/bot)"
+sites:
+  - start: https://www.example.com/
+    limit: 200
+    delay: 5s
+    categories: [/Technology]
+  - start: https://docs.example.com/
+classifier:
+  provider: none
+```
+
+| `sites`の項目 | 内容 |
+|---|---|
+| `start` | 最初のURL。同じホストは1回だけ書ける |
+| `limit` | 取得するページ数の上限。既定は50 |
+| `delay` | 取得の間隔。既定は`5s`、最小は`1s`。robots.txtの`Crawl-delay`のほうが長ければ、そちらに従う |
+| `categories` | 全ページに付ける[分類](categories.md) |
+| `description` | `true`にすると、`meta description`を1024バイトまで入れる。既定は`false` |
 
 ```sh
-python examples/crawler/crawl.py https://www.example.com/ --agent "my-crawler/1.0 (+https://www.example.net/bot)" --limit 50 --out records.jsonl
+fws crawl -config crawl.yaml -out records.jsonl
 ```
 
-`records.jsonl`に、1行に1ページの情報を書く。
+`records.jsonl`に、1行に1ページの情報を書く。終わると、サイトごとの件数と、書き出さなかった理由を標準エラー出力に出す。
 
-```json
-{"url":"https://www.example.com/post","title":"記事の題名","description":"ページの説明","fetched_at":"2026-01-01T00:00:00Z","lang":"ja"}
+[はじめに](getting-started.md)のDockerの構成では、`deploy/quickstart`で次のようにする。WindowsのGit Bashでは、先に`export MSYS_NO_PATHCONV=1`を実行する（[理由](getting-started.md#dockerを使う場合)）。
+
+```sh
+docker compose cp crawl.yaml fws:/data/crawl.yaml
+docker compose exec -T fws fws crawl -config /data/crawl.yaml -out /data/records.jsonl
 ```
 
-| 指定 | 内容 |
-|---|---|
-| `--limit` | 取得するページ数の上限。既定は50 |
-| `--delay` | 取得の間隔の秒数。既定は5、最小は1。robots.txtの`Crawl-delay`のほうが長ければ、そちらに従う |
-| `--category` | 全件に付ける[分類](categories.md)。例：`--category /Technology/AI`。複数指定できる |
-| `--no-description` | 説明文を入れない |
+### 守ること
 
-### 例が守ること
-
-- robots.txtを最初に読み、拒否されたページは取得しない。robots.txtがサーバーの障害などで読めなければ、何も取得せずに止まる。
+- robots.txtを最初に読み、拒否されたページは取得しない。robots.txtがサーバーの障害などで読めなければ、そのサイトは取得しない。
 - `noindex`のページは書き出さず、`nofollow`のリンクはたどらない。
-- 最初のURLと同じスキームとホストのページだけをたどる。転送先も同じように確かめる。
-- 相手が429か503を返したら、そこで止まる。書き出した分は残る。
-- 本文は保存しない。書き出すのは、URL、題名、`meta description`、言語、取得した時刻だけ。
+- 最初のURLと同じスキームとホストのページだけを、1ページずつ取得する。転送先も同じように確かめる。
+- 相手が429か503を返すか、取得に5回続けて失敗したら、そのサイトをやめて次のサイトへ進む。
+- 家庭内や社内のアドレスには接続しない。自分の環境で試すときだけ、設定に`allow_private: true`を加える。
+- 本文は保存しない。書き出すのは、URL、題名、言語、分類、取得した時刻と、許可した説明文だけ。
 
-JavaScriptで表示するページ、サイトマップ、前回からの差分の取得には対応していない。必要なら、[Scrapy](https://docs.scrapy.org/)などのクローラーを使い、同じ形式のJSONLを書き出す。
+ページは、robots.txtに書かれたサイトマップ（なければ`/sitemap.xml`）と、ページ内のリンクから探す。JavaScriptで表示するページと、前回からの差分の取得には対応していない。
+
+### 自動で分類する
+
+`classifier`で、ページを[分類の一覧](categories.md)に振り分けるサービスを選べる。3つとも、決まった選択肢から選んで確率を返す専用のAPIを使う。
+
+```yaml
+classifier:
+  provider: jev
+```
+
+| `provider` | サービス | 既定の`model` | APIキーの環境変数 |
+|---|---|---|---|
+| `none` | 使わない（既定） | | |
+| `jev` | [TypeSafe AIのJev](https://docs.typesafe.ai/) | `jev-latest` | `TYPESAFE_API_KEY` |
+| `openai` | [OpenAIのDecisions API](https://developers.openai.com/api/docs/guides/decisions) | `gpt-6-luna` | `OPENAI_API_KEY` |
+| `gemini` | [GeminiのDecisions API](https://aistudio.google.com/docs/decisions-api) | `gemini-decision-2` | `GEMINI_API_KEY` |
+
+- **ページのURL、題名、説明文、本文の冒頭（2000バイトまで）を、選んだサービスへ送る。** `description: false`でも、分類のためには送る。送った内容の扱いは、各社の規約で確かめる。Geminiの無料枠では、送った内容が製品の改善に使われる。
+- 料金は各社の規約に従って利用者にかかる。1ページにつき1回呼ぶ。混雑などでやり直すと、最大3回になる。
+- APIキーは設定に書かない。環境変数で渡すか、鍵だけを書いたファイルの場所を`api_key_file`に書く。
+- 確率が`threshold`（既定`0.5`）以上の分類だけを付ける。細かい分類で決めきれなければ、上の階層の分類を付ける。`/News`は話題と別に判定する。どれにも当たらなければ、分類なしで書き出す。
+- 分類に失敗したページは書き出さない。APIキーの誤りか、3ページ続けての失敗では、全体を止める。
+- 使ったモデルと分類の一覧の版を、レコードの`classifier`に残す。
 
 ## 2. 中身を確かめる
 
@@ -56,6 +94,7 @@ JavaScriptで表示するページ、サイトマップ、前回からの差分�
 | `content_type` | `article`、`docs`、`forum`、`product`、`listing`、`other`のいずれか |
 | `categories` | `[{"path":"/Technology/AI","p":1}]`の形式の[分類](categories.md) |
 | `fetched_at` | 取得した時刻 |
+| `classifier` | 自動分類に使ったモデルと、分類の一覧の版 |
 
 ## 3. 投入する
 
@@ -89,6 +128,6 @@ docker compose exec -T fws fws search -q 題名に含まれる語 -hops 0
 
 1と3を、cronやWindowsのタスクスケジューラで順に実行する。相手のサイトの更新の頻度に合わせ、多くても1日1回程度にする。
 
-- 1が失敗したら、3を実行しない。crawl.pyは、途中で止まると終了コード1を返す。
+- 一部のサイトの失敗では、残りを書き出して終了コード0を返す。どのサイトからも書き出せないときと、分類サービスが使えないときは1を返す。1なら、3を実行しない。
 - 消えたページは、索引から自動では消えない。`fws delete -live`で消す（[運用](operations.md#稼働中の索引の更新)）。
 - 索引から消したものを再び入れないようにするには、[除外リスト](exclusion-list.md)に載せる。

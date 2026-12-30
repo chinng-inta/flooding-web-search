@@ -21,6 +21,11 @@
 - MCPサーバー`fws mcp`。稼働中のピアを、AIエージェントの検索手段にする（[手順](docs/agents.md)）。
 - ローカルのHTTP APIに、エラーの種別`code`、分類の一覧`/v1/categories`、OpenAPIの定義`/v1/openapi.json`を加えた。
 
+### データの収集
+
+- クローラー`fws crawl`。robots.txtに従ってサイトを巡回し、投入用のJSONLを作る（[手順](docs/crawl-and-ingest.md)）。
+- ページの自動分類。TypeSafe AIのJev、OpenAI、Geminiから選べる。既定では使わない。
+
 ### 参加と運用
 
 - 登録なしで参加できる接続と、新しい参加者に届く検索の制限。鍵の遮断と、許可した鍵だけに絞る設定。
