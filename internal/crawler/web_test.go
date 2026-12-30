@@ -181,30 +181,25 @@ func TestWebDropsHarmfulAndStopsOnClassifier(t *testing.T) {
 	}
 }
 
-func TestWebSearch(t *testing.T) {
-	var got []string
-	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		got = append(got, q.Get("q")+q.Get("pageno")+q.Get("engines")+q.Get("format"))
-		if len(got) > 4 {
-			w.WriteHeader(500)
-			return
-		}
-		fmt.Fprintf(w, `{"results":[{"url":"http://r%d.test/"},{"url":"javascript:x"}]}`, len(got))
-	}))
-	defer engine.Close()
-	w := newWeb(t, map[string]reply{"r1.test/": page1("1", "", ""), "r2.test/": page1("2", "", ""), "r3.test/": page1("3", "", ""), "r4.test/": page1("4", "", "")})
-	c := Web{Search: &Search{URL: engine.URL, Engines: "e", Queries: []string{"a", "b", "c"}, PerRun: 2}, State: filepath.Join(t.TempDir(), "web.db")}
-	for i, want := range [][]string{{"http://r1.test/", "http://r2.test/"}, {"http://r3.test/", "http://r4.test/"}, nil} {
-		s := *c.Search
-		c.Search = &s
-		urls, report, e := w.run(t, c, classifier.Noop{})
-		if e != nil || !reflect.DeepEqual(urls, want) || (report.Search != "") != (i == 2) {
-			t.Error(i, urls, report, e)
-		}
+func TestWebWikipedia(t *testing.T) {
+	old := wikipediaAPI
+	wikipediaAPI = "http://%s.wiki.test/api"
+	defer func() { wikipediaAPI = old }()
+	q := "/api?action=query&ellimit=max&format=json&formatversion=2&generator=random&grnlimit=20&grnnamespace=0&maxlag=5&prop=extlinks"
+	w := newWeb(t, map[string]reply{
+		"ja.wiki.test" + q: {200, nil, `{"query":{"pages":[{"title":"x"},{"extlinks":[{"url":"http://a.test/"},{"url":"//b.test/"},{"url":"mailto:x@example.com"}]}]}}`},
+		"en.wiki.test" + q: {200, nil, `{"error":{"code":"maxlag"}}`},
+		"a.test/":          page1("A", "", ""),
+	})
+	c := Web{Wikipedia: []string{"en", "ja"}, State: filepath.Join(t.TempDir(), "web.db")}
+	urls, report, e := w.run(t, c, classifier.Noop{})
+	if e != nil || !reflect.DeepEqual(urls, []string{"http://a.test/"}) || !strings.Contains(report.Wikipedia, "maxlag") {
+		t.Error(urls, report, e, w.hits)
 	}
-	if !reflect.DeepEqual(got[:4], []string{"a1ejson", "b1ejson", "c1ejson", "a2ejson"}) {
-		t.Error(got)
+	// Wikipediaを使えなくても、終わりまで進む。
+	c.Wikipedia = []string{"fr"}
+	if _, report, e := w.run(t, c, classifier.Noop{}); e != nil || !strings.Contains(report.Wikipedia, "404") {
+		t.Error(report, e)
 	}
 }
 
@@ -212,19 +207,20 @@ func TestWebConfig(t *testing.T) {
 	jev := classifier.Config{Provider: "jev"}
 	ok := Web{Seeds: []string{"https://e.test"}, State: "x"}
 	for name, c := range map[string]Config{
-		"分類なし":   {Agent: "a", Web: &ok},
-		"両方":     {Agent: "a", Web: &ok, Classifier: jev, Sites: []Site{{Start: "https://e.test/"}}},
-		"入口なし":   {Agent: "a", Web: &Web{State: "x"}, Classifier: jev},
-		"記録なし":   {Agent: "a", Web: &Web{Seeds: ok.Seeds}, Classifier: jev},
-		"短い間隔":   {Agent: "a", Web: &Web{Seeds: ok.Seeds, State: "x", Delay: time.Millisecond}, Classifier: jev},
-		"除外がURL": {Agent: "a", Web: &Web{Seeds: ok.Seeds, State: "x", Exclude: []string{"https://e.test"}}, Classifier: jev},
+		"分類なし":    {Agent: "a", Web: &ok},
+		"両方":      {Agent: "a", Web: &ok, Classifier: jev, Sites: []Site{{Start: "https://e.test/"}}},
+		"入口なし":    {Agent: "a", Web: &Web{State: "x"}, Classifier: jev},
+		"記録なし":    {Agent: "a", Web: &Web{Seeds: ok.Seeds}, Classifier: jev},
+		"短い間隔":    {Agent: "a", Web: &Web{Seeds: ok.Seeds, State: "x", Delay: time.Millisecond}, Classifier: jev},
+		"言語版がURL": {Agent: "a", Web: &Web{Wikipedia: []string{"ja.wikipedia.org/x?"}, State: "x"}, Classifier: jev},
+		"除外がURL":  {Agent: "a", Web: &Web{Seeds: ok.Seeds, State: "x", Exclude: []string{"https://e.test"}}, Classifier: jev},
 	} {
 		if c.prepare() == nil {
 			t.Errorf("%s: 受け入れました", name)
 		}
 	}
-	c := Config{Agent: "a", Web: &Web{Search: &Search{URL: "http://127.0.0.1:1"}, State: "x"}, Classifier: jev}
-	if e := c.prepare(); e != nil || len(c.Web.Search.Queries) < 50 || c.Web.Limit != 200 {
+	c := Config{Agent: "a", Web: &Web{Wikipedia: []string{"ja", "zh-yue"}, State: "x"}, Classifier: jev}
+	if e := c.prepare(); e != nil || c.Web.Limit != 200 {
 		t.Error(e, c.Web)
 	}
 }

@@ -8,34 +8,27 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/chinng-inta/flooding-web-search/internal/record"
-	"github.com/chinng-inta/flooding-web-search/taxonomy"
 )
 
 // Webは、入口からリンクをたどり、サイトをまたいで広げる巡回の設定。
 type Web struct {
-	Seeds   []string `yaml:"seeds"`
-	Search  *Search  `yaml:"search"`
-	Limit   int      `yaml:"limit"`    // 1回の実行で取得するページ数
-	PerHost int      `yaml:"per_host"` // 1回の実行で、1つのドメインから取得するページ数
-	MaxHost int      `yaml:"max_host"` // 通算で、1つのホストから取得するページ数
-	Workers int      `yaml:"workers"`  // 同時に回るホストの数
+	Seeds []string `yaml:"seeds"`
+	// Wikipediaは、入口を得る言語版の符号。無作為に選ばれた記事の外部リンクを入口にする。
+	Wikipedia []string `yaml:"wikipedia"`
+	Limit     int      `yaml:"limit"`    // 1回の実行で取得するページ数
+	PerHost   int      `yaml:"per_host"` // 1回の実行で、1つのドメインから取得するページ数
+	MaxHost   int      `yaml:"max_host"` // 通算で、1つのホストから取得するページ数
+	Workers   int      `yaml:"workers"`  // 同時に回るホストの数
 	// Delayは、同じホストの取得の間隔。
 	Delay   time.Duration `yaml:"delay"`
 	State   string        `yaml:"state"`
 	Exclude []string      `yaml:"exclude"` // 取得しないドメイン
-}
-
-// Searchは、入口になるページを探す検索エンジン（SearXNGと互換のJSON API）の設定。
-type Search struct {
-	URL     string   `yaml:"url"`
-	Engines string   `yaml:"engines"`
-	Queries []string `yaml:"queries"` // 省略すると、分類の一覧の説明を使う
-	PerRun  int      `yaml:"per_run"` // 1回の実行で検索する回数
 }
 
 func (w *Web) prepare() error {
@@ -44,8 +37,8 @@ func (w *Web) prepare() error {
 			return fmt.Errorf("web.seedsはhttpかhttpsのURLにしてください: %q", s)
 		}
 	}
-	if len(w.Seeds) == 0 && w.Search == nil {
-		return fmt.Errorf("webには、seedsかsearchが必要です")
+	if len(w.Seeds) == 0 && len(w.Wikipedia) == 0 {
+		return fmt.Errorf("webには、seedsかwikipediaが必要です")
 	}
 	if w.State == "" {
 		return fmt.Errorf("web.stateに、巡回の記録を置くファイルを書いてください")
@@ -73,21 +66,9 @@ func (w *Web) prepare() error {
 			return fmt.Errorf("web.excludeには、ドメイン名だけを書いてください: %q", d)
 		}
 	}
-	if s := w.Search; s != nil {
-		if s.URL = absolute(s.URL, ""); s.URL == "" {
-			return fmt.Errorf("web.search.urlはhttpかhttpsのURLにしてください")
-		}
-		if s.PerRun == 0 {
-			s.PerRun = 3
-		}
-		if s.PerRun < 1 || s.PerRun > 100 {
-			return fmt.Errorf("web.search.per_runは1〜100です")
-		}
-		if len(s.Queries) == 0 {
-			t := taxonomy.Load()
-			for _, path := range t.Paths() {
-				s.Queries = append(s.Queries, t.Categories[path])
-			}
+	for _, l := range w.Wikipedia {
+		if !wikipediaLanguage.MatchString(l) {
+			return fmt.Errorf("web.wikipediaには、jaやenのような言語版の符号を書いてください: %q", l)
 		}
 	}
 	return nil
@@ -95,12 +76,12 @@ func (w *Web) prepare() error {
 
 // WebReportは、Web全体の巡回の結果。
 type WebReport struct {
-	Hosts   int            `json:"hosts"` // 回ったホストの数
-	Fetched int            `json:"fetched"`
-	Records int            `json:"records"`
-	Skipped map[string]int `json:"skipped"`
-	Failed  int            `json:"failed"` // 途中でやめたホストの数
-	Search  string         `json:"search_error,omitempty"`
+	Hosts     int            `json:"hosts"` // 回ったホストの数
+	Fetched   int            `json:"fetched"`
+	Records   int            `json:"records"`
+	Skipped   map[string]int `json:"skipped"`
+	Failed    int            `json:"failed"` // 途中でやめたホストの数
+	Wikipedia string         `json:"wikipedia_error,omitempty"`
 }
 
 // RunWebは、記録に残る続きから、上限まで巡回する。同じドメインは1回の実行で1度だけ回る。
@@ -114,11 +95,17 @@ func (c *Crawler) RunWeb(ctx context.Context, write func(record.Record) error) (
 	if e := f.add("", w.Seeds, map[string]bool{}); e != nil {
 		return report, e
 	}
-	if w.Search != nil {
-		// 検索エンジンが使えなくても、記録に残るURLで続ける。
-		found, e := c.search(ctx, f, *w.Search)
+	// Wikipediaを使えなくても、記録に残るURLで続ける。
+	for i, l := range w.Wikipedia {
+		if i > 0 {
+			if e := c.wait(ctx, w.Delay); e != nil {
+				return report, e
+			}
+		}
+		found, e := c.wikipedia(ctx, l)
 		if e != nil {
-			report.Search = e.Error()
+			report.Wikipedia = e.Error()
+			continue
 		}
 		if e := f.add("", found, map[string]bool{}); e != nil {
 			return report, e
@@ -224,60 +211,55 @@ func (c *Crawler) host(ctx context.Context, f *frontier, o string, n int, write 
 	return v, e
 }
 
-// searchは、検索語を順に使い、結果のURLを集める。検索語をひと回りしたら、次のページを調べる。
-func (c *Crawler) search(ctx context.Context, f *frontier, s Search) ([]string, error) {
-	start, e := f.cursor(s.PerRun)
-	if e != nil {
-		return nil, e
-	}
-	// 検索エンジンは利用者が指定した相手なので、家庭内のアドレスでも接続する。
-	client := &http.Client{Timeout: 30 * time.Second}
-	var out []string
-	for i := range s.PerRun {
-		if i > 0 {
-			if e := c.wait(ctx, c.config.Web.Delay); e != nil {
-				return out, e
-			}
-		}
-		n := start + i
-		q := url.Values{"format": {"json"}, "q": {s.Queries[n%len(s.Queries)]}, "pageno": {fmt.Sprint(n/len(s.Queries)%10 + 1)}}
-		if s.Engines != "" {
-			q.Set("engines", s.Engines)
-		}
-		found, e := query(ctx, client, strings.TrimRight(s.URL, "/")+"/search?"+q.Encode())
-		if e != nil {
-			return out, fmt.Errorf("検索エンジンを使えません: %w", e)
-		}
-		out = append(out, found...)
-	}
-	return out, nil
-}
+var wikipediaLanguage = regexp.MustCompile(`^[a-z]{2,12}(-[a-z]{2,12})*$`)
 
-func query(ctx context.Context, client *http.Client, target string) ([]string, error) {
-	req, e := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if e != nil {
-		return nil, e
+// wikipediaAPIは、試験で差し替える。
+var wikipediaAPI = "https://%s.wikipedia.org/w/api.php"
+
+// wikipediaは、無作為に選ばれた20記事の外部リンクを、公式のAPIへの1回の問い合わせで得る。
+func (c *Crawler) wikipedia(ctx context.Context, language string) ([]string, error) {
+	fail := func(e error) ([]string, error) {
+		return nil, fmt.Errorf("Wikipedia（%s）から入口を得られません: %w", language, e)
 	}
-	res, e := client.Do(req)
+	q := url.Values{"action": {"query"}, "format": {"json"}, "formatversion": {"2"}, "maxlag": {"5"},
+		"generator": {"random"}, "grnnamespace": {"0"}, "grnlimit": {"20"}, "prop": {"extlinks"}, "ellimit": {"max"}}
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf(wikipediaAPI, language)+"?"+q.Encode(), nil)
 	if e != nil {
-		return nil, e
+		return fail(e)
+	}
+	req.Header.Set("User-Agent", c.config.Agent)
+	res, e := c.client.Do(req)
+	if e != nil {
+		return fail(e)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+		return fail(fmt.Errorf("HTTP %d", res.StatusCode))
 	}
 	var r struct {
-		Results []struct {
-			URL string `json:"url"`
-		} `json:"results"`
+		Error *struct {
+			Code string `json:"code"`
+		} `json:"error"`
+		Query struct {
+			Pages []struct {
+				Links []struct {
+					URL string `json:"url"`
+				} `json:"extlinks"`
+			} `json:"pages"`
+		} `json:"query"`
 	}
 	if e := json.NewDecoder(io.LimitReader(res.Body, maxPageBytes)).Decode(&r); e != nil {
-		return nil, e
+		return fail(e)
+	}
+	if r.Error != nil {
+		return fail(errors.New(r.Error.Code))
 	}
 	var out []string
-	for _, x := range r.Results {
-		if u := absolute(x.URL, ""); u != "" {
-			out = append(out, u)
+	for _, p := range r.Query.Pages {
+		for _, l := range p.Links {
+			if u := absolute(l.URL, ""); u != "" {
+				out = append(out, u)
+			}
 		}
 	}
 	return out, nil

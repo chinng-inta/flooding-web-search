@@ -261,15 +261,3 @@ func (f *frontier) finish(origin string, failed bool) error {
 		return writeHost(tx, origin, h)
 	})
 }
-
-// cursorは、検索語をどこまで使ったかを読み、次の位置へ進める。
-func (f *frontier) cursor(step int) (now int, e error) {
-	e = f.db.Update(func(tx *bbolt.Tx) error {
-		b := tx.Bucket(metaBucket)
-		if v := b.Get([]byte("query")); v != nil {
-			now = int(binary.BigEndian.Uint64(v))
-		}
-		return b.Put([]byte("query"), binary.BigEndian.AppendUint64(nil, uint64(now+step)))
-	})
-	return now, e
-}
