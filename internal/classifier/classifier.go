@@ -13,6 +13,8 @@ type Input struct{ URL, Title, Description, Text string }
 type Result struct {
 	Categories []record.Category
 	Classifier record.Classification
+	// Harmfulは、違法、性的、詐欺、個人情報を晒すなど、配るべきでないと判定したこと。
+	Harmful bool
 }
 type Classifier interface {
 	Classify(context.Context, Input) (Result, error)

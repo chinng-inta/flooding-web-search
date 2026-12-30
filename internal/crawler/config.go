@@ -20,6 +20,8 @@ import (
 type Config struct {
 	Agent string `yaml:"agent"`
 	Sites []Site `yaml:"sites"`
+	// Webは、リンクをたどってWeb全体へ広げる巡回。sitesとは併用しない。
+	Web *Web `yaml:"web"`
 	// AllowPrivateは、家庭内や社内のアドレスの取得を許す。既定では、誤って公開しないよう断る。
 	AllowPrivate bool              `yaml:"allow_private"`
 	Classifier   classifier.Config `yaml:"classifier"`
@@ -51,8 +53,14 @@ func (c *Config) prepare() error {
 	if !agentToken.MatchString(c.Agent) || strings.ContainsFunc(c.Agent, func(r rune) bool { return r < ' ' || r > '~' }) {
 		return fmt.Errorf(`agentは英字で始まるASCII文字で、名前と連絡先を書いてください。例: "my-crawler/1.0 (+https://www.example.net/bot)"`)
 	}
-	if len(c.Sites) == 0 {
-		return fmt.Errorf("sitesは1件以上必要です")
+	if (len(c.Sites) == 0) == (c.Web == nil) {
+		return fmt.Errorf("sitesかwebの、どちらか一方を書いてください")
+	}
+	if c.Web != nil {
+		if c.Classifier.Provider == "" || c.Classifier.Provider == "none" {
+			return fmt.Errorf("webには、有害なページを除くためのclassifierが必要です")
+		}
+		return c.Web.prepare()
 	}
 	seen := map[string]bool{}
 	for i := range c.Sites {

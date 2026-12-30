@@ -1,0 +1,230 @@
+package crawler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/chinng-inta/flooding-web-search/internal/classifier"
+	"github.com/chinng-inta/flooding-web-search/internal/record"
+)
+
+// webはホスト名ごとのページを持つ偽のWeb。すべての接続を1つの試験用サーバーへ向ける。
+type web struct {
+	mu     sync.Mutex
+	pages  map[string]reply
+	hits   []string
+	active map[string]int
+	server *httptest.Server
+}
+
+func newWeb(t *testing.T, pages map[string]reply) *web {
+	w := &web{pages: pages, active: map[string]int{}}
+	w.server = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		key := r.Host + r.RequestURI
+		w.mu.Lock()
+		w.hits = append(w.hits, key)
+		if w.active[r.Host]++; w.active[r.Host] > 1 {
+			t.Errorf("同じホストへ同時に接続しました: %s", r.Host)
+		}
+		p, ok := w.pages[key]
+		w.mu.Unlock()
+		time.Sleep(time.Millisecond)
+		w.mu.Lock()
+		w.active[r.Host]--
+		w.mu.Unlock()
+		if !ok {
+			p.status = 404
+		}
+		for k, v := range p.header {
+			rw.Header().Set(k, v)
+		}
+		rw.WriteHeader(p.status)
+		rw.Write([]byte(p.body))
+	}))
+	t.Cleanup(w.server.Close)
+	return w
+}
+
+func (w *web) run(t *testing.T, c Web, cl classifier.Classifier) ([]string, WebReport, error) {
+	t.Helper()
+	config := Config{Agent: agent, Web: &c, Classifier: classifier.Config{Provider: "jev"}}
+	if e := config.prepare(); e != nil {
+		t.Fatal(e)
+	}
+	cr := New(config, cl)
+	cr.client.Transport = &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, w.server.Listener.Addr().String())
+	}}
+	cr.wait = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	w.mu.Lock()
+	w.hits = nil
+	w.mu.Unlock()
+	var urls []string
+	report, e := cr.RunWeb(context.Background(), func(r record.Record) error { urls = append(urls, r.URL); return nil })
+	slices.Sort(urls)
+	return urls, report, e
+}
+
+func links(urls ...string) string {
+	out := ""
+	for _, u := range urls {
+		out += `<a href="` + u + `">x</a>`
+	}
+	return out
+}
+
+func TestWebSpreadsAndResumes(t *testing.T) {
+	w := newWeb(t, map[string]reply{
+		"seed.test/":           page1("S", "", links("/1", "/2", "/3", "http://a.test/", "http://b.test/x.pdf", "http://10.0.0.1/", "http://localhost/", "http://bad.test/", "http://sub.bad.test/")),
+		"seed.test/1":          page1("S1", "", links("http://b.test/")),
+		"seed.test/2":          page1("S2", "", ""),
+		"seed.test/3":          page1("S3", "", ""),
+		"a.test/":              page1("A", "", links("http://seed.test/", "http://c.test/", "/ng")),
+		"a.test/robots.txt":    {200, nil, "User-agent: *\nDisallow: /ng"},
+		"b.test/":              page1("B", "", ""),
+		"c.test/robots.txt":    {503, nil, ""},
+		"seed.test/robots.txt": {404, nil, ""},
+	})
+	c := Web{Seeds: []string{"http://seed.test/"}, PerHost: 2, State: filepath.Join(t.TempDir(), "x", "web.db"), Exclude: []string{"bad.test"}}
+	urls, report, e := w.run(t, c, classifier.Noop{})
+	if want := []string{"http://a.test/", "http://b.test/", "http://seed.test/", "http://seed.test/1"}; e != nil || !reflect.DeepEqual(urls, want) {
+		t.Fatal(urls, report, e)
+	}
+	if report.Hosts != 4 || report.Failed != 1 || report.Skipped["robots"] != 1 || report.Records != 4 {
+		t.Error(report)
+	}
+	for _, h := range w.hits {
+		if strings.Contains(h, "bad.test") || strings.HasPrefix(h, "10.") || strings.HasPrefix(h, "localhost") || h == "a.test/ng" || h == "b.test/x.pdf" {
+			t.Errorf("取得してはいけません: %s", h)
+		}
+	}
+	// 2回目は続きから始め、取得したページは取得しない。
+	if urls, _, e = w.run(t, c, classifier.Noop{}); e != nil || !reflect.DeepEqual(urls, []string{"http://seed.test/2", "http://seed.test/3"}) {
+		t.Fatal(urls, e)
+	}
+	if urls, _, e = w.run(t, c, classifier.Noop{}); e != nil || len(urls) != 0 {
+		t.Fatal(urls, e)
+	}
+}
+
+func TestWebLimits(t *testing.T) {
+	pages, seeds := map[string]reply{}, []string{}
+	for i := range 20 {
+		h := fmt.Sprintf("h%d.test", i)
+		seeds = append(seeds, "http://"+h+"/")
+		var more []string
+		for j := range 10 {
+			more = append(more, fmt.Sprintf("/%d", j))
+			pages[fmt.Sprintf("%s/%d", h, j)] = page1("T", "", "")
+		}
+		pages[h+"/"] = page1("T", "", links(more...))
+	}
+	// 同じドメインのサブドメインは、1回の実行で1つだけ回る。
+	for i := range 5 {
+		seeds = append(seeds, fmt.Sprintf("http://s%d.trap.test/", i))
+		pages[fmt.Sprintf("s%d.trap.test/", i)] = page1("T", "", "")
+	}
+	w := newWeb(t, pages)
+	c := Web{Seeds: seeds, Limit: 23, PerHost: 3, MaxHost: 4, Workers: 8, State: filepath.Join(t.TempDir(), "web.db")}
+	if urls, report, e := w.run(t, c, classifier.Noop{}); e != nil || len(urls) != 23 || report.Fetched != 23 {
+		t.Fatal(len(urls), report, e)
+	}
+	c.Limit = 1000
+	all, trap := 0, 0
+	for range 6 {
+		urls, _, e := w.run(t, c, classifier.Noop{})
+		if e != nil {
+			t.Fatal(e)
+		}
+		n := 0
+		for _, u := range urls {
+			if strings.Contains(u, "trap") {
+				n++
+			}
+		}
+		if n > 1 {
+			t.Error("サブドメインを同じ実行で複数回りました", urls)
+		}
+		all, trap = all+len(urls), trap+n
+	}
+	if trap > 5 || all+23 != 20*4+5 {
+		t.Error(all+23, trap)
+	}
+}
+
+func TestWebDropsHarmfulAndStopsOnClassifier(t *testing.T) {
+	w := newWeb(t, map[string]reply{"a.test/": page1("A", "", links("/bad", "/ok")), "a.test/bad": page1("BAD", "", ""), "a.test/ok": page1("OK", "", ""), "b.test/": page1("B", "", "")})
+	c := Web{Seeds: []string{"http://a.test/"}, State: filepath.Join(t.TempDir(), "web.db")}
+	urls, report, e := w.run(t, c, fake(func(in classifier.Input) (classifier.Result, error) {
+		return classifier.Result{Harmful: in.Title == "BAD"}, nil
+	}))
+	if e != nil || !reflect.DeepEqual(urls, []string{"http://a.test/", "http://a.test/ok"}) || report.Skipped["harmful"] != 1 {
+		t.Fatal(urls, report, e)
+	}
+	c.Seeds, c.State = []string{"http://a.test/", "http://b.test/"}, filepath.Join(t.TempDir(), "web.db")
+	var fatal classifier.FatalError
+	if _, _, e := w.run(t, c, fake(func(classifier.Input) (classifier.Result, error) {
+		return classifier.Result{}, classifier.FatalError{Reason: "鍵の誤り"}
+	})); !errors.As(e, &fatal) {
+		t.Fatal(e)
+	}
+}
+
+func TestWebSearch(t *testing.T) {
+	var got []string
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		got = append(got, q.Get("q")+q.Get("pageno")+q.Get("engines")+q.Get("format"))
+		if len(got) > 4 {
+			w.WriteHeader(500)
+			return
+		}
+		fmt.Fprintf(w, `{"results":[{"url":"http://r%d.test/"},{"url":"javascript:x"}]}`, len(got))
+	}))
+	defer engine.Close()
+	w := newWeb(t, map[string]reply{"r1.test/": page1("1", "", ""), "r2.test/": page1("2", "", ""), "r3.test/": page1("3", "", ""), "r4.test/": page1("4", "", "")})
+	c := Web{Search: &Search{URL: engine.URL, Engines: "e", Queries: []string{"a", "b", "c"}, PerRun: 2}, State: filepath.Join(t.TempDir(), "web.db")}
+	for i, want := range [][]string{{"http://r1.test/", "http://r2.test/"}, {"http://r3.test/", "http://r4.test/"}, nil} {
+		s := *c.Search
+		c.Search = &s
+		urls, report, e := w.run(t, c, classifier.Noop{})
+		if e != nil || !reflect.DeepEqual(urls, want) || (report.Search != "") != (i == 2) {
+			t.Error(i, urls, report, e)
+		}
+	}
+	if !reflect.DeepEqual(got[:4], []string{"a1ejson", "b1ejson", "c1ejson", "a2ejson"}) {
+		t.Error(got)
+	}
+}
+
+func TestWebConfig(t *testing.T) {
+	jev := classifier.Config{Provider: "jev"}
+	ok := Web{Seeds: []string{"https://e.test"}, State: "x"}
+	for name, c := range map[string]Config{
+		"分類なし":   {Agent: "a", Web: &ok},
+		"両方":     {Agent: "a", Web: &ok, Classifier: jev, Sites: []Site{{Start: "https://e.test/"}}},
+		"入口なし":   {Agent: "a", Web: &Web{State: "x"}, Classifier: jev},
+		"記録なし":   {Agent: "a", Web: &Web{Seeds: ok.Seeds}, Classifier: jev},
+		"短い間隔":   {Agent: "a", Web: &Web{Seeds: ok.Seeds, State: "x", Delay: time.Millisecond}, Classifier: jev},
+		"除外がURL": {Agent: "a", Web: &Web{Seeds: ok.Seeds, State: "x", Exclude: []string{"https://e.test"}}, Classifier: jev},
+	} {
+		if c.prepare() == nil {
+			t.Errorf("%s: 受け入れました", name)
+		}
+	}
+	c := Config{Agent: "a", Web: &Web{Search: &Search{URL: "http://127.0.0.1:1"}, State: "x"}, Classifier: jev}
+	if e := c.prepare(); e != nil || len(c.Web.Search.Queries) < 50 || c.Web.Limit != 200 {
+		t.Error(e, c.Web)
+	}
+}

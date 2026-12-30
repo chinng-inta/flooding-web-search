@@ -33,9 +33,9 @@ func serve(t *testing.T, name string, c Config, h http.HandlerFunc) (*remote, *[
 
 // 応答の形は、各社の公式文書の例に合わせる。
 const (
-	namedReply  = `{"model":"m-1.2","answers":{"topic":{"type":"choice","choice":"/Technology/AI","probabilities":{"/Technology/AI":0.8,"other":0.2},"confidence":0.7},"news":{"type":"noul","noul":0.9}},"usage":{"input_tokens":1}}`
-	geminiReply = `{"answers":{"topic":{"type":"choice","choice":"/Technology/AI","probabilities":{"/Technology/AI":0.8,"other":0.2},"confidence":0.8},"news":{"type":"noul","noul":0.9,"confidence":0.9}},"usage":{"total_input_tokens":1}}`
-	listedReply = `{"answers":[{"type":"choice","name":"topic","choice":"/Technology/AI","probabilities":[{"value":"/Technology/AI","probability":0.8},{"value":"other","probability":0.2}],"confidence":0.7},{"type":"predicate","name":"news","probability":0.9}]}`
+	namedReply  = `{"model":"m-1.2","answers":{"topic":{"type":"choice","choice":"/Technology/AI","probabilities":{"/Technology/AI":0.8,"other":0.2},"confidence":0.7},"news":{"type":"noul","noul":0.9},"harmful":{"type":"noul","noul":0.1}},"usage":{"input_tokens":1}}`
+	geminiReply = `{"answers":{"topic":{"type":"choice","choice":"/Technology/AI","probabilities":{"/Technology/AI":0.8,"other":0.2},"confidence":0.8},"news":{"type":"noul","noul":0.9,"confidence":0.9},"harmful":{"type":"noul","noul":0.5,"confidence":0.5}},"usage":{"total_input_tokens":1}}`
+	listedReply = `{"answers":[{"type":"choice","name":"topic","choice":"/Technology/AI","probabilities":[{"value":"/Technology/AI","probability":0.8},{"value":"other","probability":0.2}],"confidence":0.7},{"type":"predicate","name":"news","probability":0.9},{"type":"predicate","name":"harmful","probability":0.1}]}`
 )
 
 func TestProviders(t *testing.T) {
@@ -65,6 +65,9 @@ func TestProviders(t *testing.T) {
 			}
 			if c := []record.Category{{Path: "/Technology/AI", Probability: 0.8}, {Path: "/News", Probability: 0.9}}; !reflect.DeepEqual(res.Categories, c) {
 				t.Error(res.Categories)
+			}
+			if res.Harmful != (name == "gemini") {
+				t.Error("有害の判定", res.Harmful)
 			}
 			if res.Classifier.Model != want.model || res.Classifier.TaxonomyVersion != taxonomy.Load().Version {
 				t.Error(res.Classifier)
@@ -141,8 +144,8 @@ func TestFailures(t *testing.T) {
 	}{
 		"鍵の誤り":      {"openai", `{"error":{"message":"Incorrect API key: secret-key"}}`, 401, true},
 		"モデル名の誤り":   {"openai", `{"error":{"code":"model_not_found"}}`, 404, true},
-		"一覧にない分類":   {"jev", `{"answers":{"topic":{"probabilities":{"/Bad":1}},"news":{"noul":0}}}`, 200, false},
-		"範囲外の確率":    {"jev", `{"answers":{"topic":{"probabilities":{"other":2}},"news":{"noul":0}}}`, 200, false},
+		"一覧にない分類":   {"jev", `{"answers":{"topic":{"probabilities":{"/Bad":1}},"news":{"noul":0},"harmful":{"noul":0}}}`, 200, false},
+		"範囲外の確率":    {"jev", `{"answers":{"topic":{"probabilities":{"other":2}},"news":{"noul":0},"harmful":{"noul":0}}}`, 200, false},
 		"答えがない":     {"gemini", `{"answers":{}}`, 200, false},
 		"答えがない（配列）": {"openai", `{"answers":[]}`, 200, false},
 		"JSONでない":   {"jev", `<html>`, 200, false},
@@ -169,7 +172,7 @@ func TestFailures(t *testing.T) {
 			w.WriteHeader(reply.status)
 			io.WriteString(w, reply.body)
 		})
-		if res, e := r.Classify(context.Background(), Input{}); e != nil || res.Categories != nil || res.Classifier.Model == "" {
+		if res, e := r.Classify(context.Background(), Input{}); e != nil || res.Categories != nil || !res.Harmful || res.Classifier.Model == "" {
 			t.Errorf("%sの判定拒否: %v %v", provider, res, e)
 		}
 	}

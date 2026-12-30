@@ -23,7 +23,7 @@
 
 ### データの収集
 
-- クローラー`fws crawl`。robots.txtに従ってサイトを巡回し、投入用のJSONLを作る（[手順](docs/crawl-and-ingest.md)）。
+- クローラー`fws crawl`。robots.txtに従い、決めたサイトか、リンクをたどってWeb全体を巡回し、投入用のJSONLを作る（[手順](docs/crawl-and-ingest.md)）。
 - ページの自動分類。TypeSafe AIのJev、OpenAI、Geminiから選べる。既定では使わない。
 
 ### 参加と運用

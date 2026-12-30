@@ -10,7 +10,7 @@ BleveのmoduleにはFaiss等が推移依存として現れるが、vectorsビル
 
 MCPサーバー（`fws mcp`）には[公式のGo SDK](https://github.com/modelcontextprotocol/go-sdk) v1.9.1と、引数の制約を書くための`google/jsonschema-go`を使う。仕様の版ごとの違いを自作で追わないため（[ADR-0014](adr/0014-agent-interface.md)）。
 
-クローラー（`fws crawl`）のHTMLの解析と文字コードの変換には、`golang.org/x/net`のhtmlとhtml/charsetを使う。分類サービスの各社のSDKは使わず、標準ライブラリで呼ぶ（[ADR-0015](adr/0015-crawler-and-classifiers.md)）。
+クローラー（`fws crawl`）のHTMLの解析と文字コードの変換には、`golang.org/x/net`のhtmlとhtml/charsetを使う。Web全体の巡回の記録には、索引のblevesearchも使っている`go.etcd.io/bbolt`を使う。分類サービスの各社のSDKは使わず、標準ライブラリで呼ぶ（[ADR-0015](adr/0015-crawler-and-classifiers.md)）。
 
 ユーザーの指示に従い、commit/pushは手動作業として残す。
 

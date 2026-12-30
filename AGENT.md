@@ -160,7 +160,7 @@
 │   ├── mcpserver/           # AIエージェント用のMCP（fws mcp）
 │   ├── merge/               # URL 正規化、RRF
 │   ├── classifier/          # Classifier インターフェースと Jev・OpenAI・Gemini の実装
-│   ├── crawler/             # fws crawl の巡回、robots.txt、ページの解析
+│   ├── crawler/             # fws crawl の巡回、robots.txt、ページの解析、Web全体の巡回の記録
 │   ├── api/                 # ローカル HTTP API、死活、管理操作、/metrics
 │   ├── version/             # ソフトウェアの版
 │   └── record/              # ディレクトリレコード型、検証、JSONL 読み書き

@@ -122,7 +122,11 @@ func crawl(path, out string) error {
 	}
 	w := os.Stdout
 	if out != "-" {
-		if w, e = os.Create(out); e != nil {
+		mode := os.O_TRUNC
+		if c.Web != nil {
+			mode = os.O_APPEND // 一度取得したページは取得しないので、投入前の結果を消さない。
+		}
+		if w, e = os.OpenFile(out, os.O_CREATE|os.O_WRONLY|mode, 0o644); e != nil {
 			return e
 		}
 		defer w.Close()
@@ -131,6 +135,18 @@ func crawl(path, out string) error {
 	defer stop()
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
+	if c.Web != nil {
+		report, e := crawler.New(c, cl).RunWeb(ctx, func(r record.Record) error { return enc.Encode(r) })
+		b, _ := json.Marshal(report)
+		fmt.Fprintln(os.Stderr, string(b))
+		if e == nil && out != "-" {
+			e = w.Close()
+		}
+		if e == nil && report.Records == 0 {
+			e = fmt.Errorf("書き出せるページがありませんでした")
+		}
+		return e
+	}
 	reports, e := crawler.New(c, cl).Run(ctx, func(r record.Record) error { return enc.Encode(r) })
 	records, failed := 0, 0
 	for _, r := range reports {

@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -52,7 +53,9 @@ type Crawler struct {
 	client     *http.Client
 	classifier classifier.Classifier
 	wait       func(context.Context, time.Duration) error
-	failures   int // 続けて分類に失敗した回数
+
+	mu       sync.Mutex // 以下と、レコードの書き出しを守る
+	failures int        // 続けて分類に失敗した回数
 }
 
 func New(c Config, cl classifier.Classifier) *Crawler {
@@ -98,7 +101,7 @@ func publicAddress(address string) error {
 func (c *Crawler) Run(ctx context.Context, write func(record.Record) error) ([]Report, error) {
 	var reports []Report
 	for _, s := range c.config.Sites {
-		v := &visit{Crawler: c, site: s, delay: s.Delay, write: write, report: Report{Start: s.Start, Skipped: map[string]int{}}}
+		v := &visit{Crawler: c, site: s, delay: s.Delay, write: write, done: map[string]bool{}, report: Report{Start: s.Start, Skipped: map[string]int{}}}
 		e := v.run(ctx)
 		if e != nil {
 			v.report.Error = e.Error()
@@ -124,7 +127,10 @@ type visit struct {
 	last   time.Time
 	robots *robots
 	write  func(record.Record) error
+	failed int // 続けて取得に失敗した回数
 	report Report
+	done   map[string]bool // 書き出したページの正規のURL
+	web    bool            // Web全体の巡回。有害なページを書き出さない
 }
 
 type response struct {
@@ -214,7 +220,7 @@ func (v *visit) run(ctx context.Context) error {
 	if e := v.loadRobots(ctx); e != nil {
 		return e
 	}
-	queue, seen, done := []string{}, map[string]bool{}, map[string]bool{}
+	queue, seen := []string{}, map[string]bool{}
 	add := func(target string) {
 		if v.inside(target) && !seen[target] && len(seen) < maxQueue {
 			seen[target] = true
@@ -227,81 +233,87 @@ func (v *visit) run(ctx context.Context) error {
 			return e
 		}
 	}
-	failures := 0
 	for len(queue) > 0 && v.report.Fetched < v.site.Limit {
 		target := queue[0]
 		queue = queue[1:]
-		if !v.allowed(target) {
-			v.report.Skipped["robots"]++
-			continue
-		}
-		r, e := v.get(ctx, target, maxPageBytes)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		v.report.Fetched++
+		links, e := v.page(ctx, target)
 		if e != nil {
-			v.report.Skipped["fetch_error"]++
-			if failures++; failures >= maxFailures || errors.Is(e, errPrivate) {
-				return fmt.Errorf("取得に続けて失敗したため中止しました: %w", e)
-			}
-			continue
-		}
-		failures = 0
-		if busy(r.status) {
-			return fmt.Errorf("%w（HTTP %d）", errBusy, r.status)
-		}
-		if location := r.header.Get("Location"); r.status >= 300 && r.status < 400 && location != "" {
-			if next := absolute(target, location); v.inside(next) {
-				v.report.Skipped["redirect"]++
-				add(next)
-			} else {
-				v.report.Skipped["redirect_outside"]++
-			}
-			continue
-		}
-		kind, _, _ := strings.Cut(r.header.Get("Content-Type"), ";")
-		kind = strings.ToLower(strings.TrimSpace(kind))
-		switch {
-		case r.status != http.StatusOK:
-			v.report.Skipped[fmt.Sprintf("http_%d", r.status)]++
-			continue
-		case kind != "text/html" && kind != "application/xhtml+xml":
-			v.report.Skipped["not_html"]++
-			continue
-		case len(r.body) > maxPageBytes:
-			v.report.Skipped["too_large"]++
-			continue
-		}
-		p, e := parsePage(r.body, r.header.Get("Content-Type"))
-		if e != nil {
-			v.report.Skipped["invalid"]++
-			continue
-		}
-		for _, h := range r.header.Values("X-Robots-Tag") {
-			addDirectives(p.directives, h)
-		}
-		base := target
-		if b := absolute(target, p.base); p.base != "" && b != "" {
-			base = b
-		}
-		if !p.directives["nofollow"] {
-			for _, link := range p.links {
-				add(absolute(base, link))
-			}
-		}
-		if p.directives["noindex"] {
-			v.report.Skipped["noindex"]++
-			continue
-		}
-		if e := v.save(ctx, target, base, p, done); e != nil {
 			return e
+		}
+		for _, link := range links {
+			add(link)
 		}
 	}
 	return nil
 }
 
-func (v *visit) save(ctx context.Context, target, base string, p page, done map[string]bool) error {
+// pageは1ページを取得して書き出し、次にたどるURLを返す。エラーは、このサイトをやめるときだけ返す。
+func (v *visit) page(ctx context.Context, target string) ([]string, error) {
+	skip := func(reason string) ([]string, error) { v.report.Skipped[reason]++; return nil, nil }
+	if !v.allowed(target) {
+		return skip("robots")
+	}
+	r, e := v.get(ctx, target, maxPageBytes)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	v.report.Fetched++
+	if e != nil {
+		if v.failed++; v.failed >= maxFailures || errors.Is(e, errPrivate) {
+			return nil, fmt.Errorf("取得に続けて失敗したため中止しました: %w", e)
+		}
+		return skip("fetch_error")
+	}
+	v.failed = 0
+	if busy(r.status) {
+		return nil, fmt.Errorf("%w（HTTP %d）", errBusy, r.status)
+	}
+	if location := r.header.Get("Location"); r.status >= 300 && r.status < 400 && location != "" {
+		next := absolute(target, location)
+		if v.inside(next) {
+			skip("redirect")
+		} else {
+			skip("redirect_outside")
+		}
+		return []string{next}, nil
+	}
+	kind, _, _ := strings.Cut(r.header.Get("Content-Type"), ";")
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	switch {
+	case r.status != http.StatusOK:
+		return skip(fmt.Sprintf("http_%d", r.status))
+	case kind != "text/html" && kind != "application/xhtml+xml":
+		return skip("not_html")
+	case len(r.body) > maxPageBytes:
+		return skip("too_large")
+	}
+	p, e := parsePage(r.body, r.header.Get("Content-Type"))
+	if e != nil {
+		return skip("invalid")
+	}
+	for _, h := range r.header.Values("X-Robots-Tag") {
+		addDirectives(p.directives, h)
+	}
+	base := target
+	if b := absolute(target, p.base); p.base != "" && b != "" {
+		base = b
+	}
+	var links []string
+	if !p.directives["nofollow"] {
+		for _, link := range p.links {
+			if link = absolute(base, link); link != "" {
+				links = append(links, link)
+			}
+		}
+	}
+	if p.directives["noindex"] {
+		skip("noindex")
+		return links, nil
+	}
+	return links, v.save(ctx, target, base, p)
+}
+
+func (v *visit) save(ctx context.Context, target, base string, p page) error {
 	rec := record.Record{URL: target, Title: clip(p.title, config.MaxTitleBytes), FetchedAt: time.Now().UTC().Truncate(time.Second)}
 	description := clip(p.description, maxDescriptionBytes)
 	if v.site.Description {
@@ -322,11 +334,13 @@ func (v *visit) save(ctx context.Context, target, base string, p page, done map[
 	if key == "" {
 		key = rec.URL
 	}
-	if key, _ = urlnorm.Normalize(key); done[key] {
+	if key, _ = urlnorm.Normalize(key); v.done[key] {
 		v.report.Skipped["duplicate"]++
 		return nil
 	}
 	result, e := v.classifier.Classify(ctx, classifier.Input{URL: target, Title: rec.Title, Description: description, Text: clip(p.text, maxTextBytes)})
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	if e != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -340,6 +354,10 @@ func (v *visit) save(ctx context.Context, target, base string, p page, done map[
 		return nil
 	}
 	v.failures = 0
+	if v.web && result.Harmful {
+		v.report.Skipped["harmful"]++
+		return nil
+	}
 	rec.Classifier = result.Classifier
 	fixed := map[string]bool{}
 	for _, path := range v.site.Categories {
@@ -356,7 +374,7 @@ func (v *visit) save(ctx context.Context, target, base string, p page, done map[
 	if e := v.write(rec); e != nil {
 		return stopError{e}
 	}
-	done[key] = true
+	v.done[key] = true
 	v.report.Records++
 	return nil
 }
