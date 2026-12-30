@@ -34,6 +34,7 @@ func TestOverlappingPathsAreRejected(t *testing.T) {
 	line := func(format string, path ...string) string { return fmt.Sprintf(format, filepath.Join(path...)) }
 	for name, c := range map[string][3]string{
 		"合言葉と鍵":     {key, index, line("admin:\n  token_file: %q\n", key)},
+		"MCPの合言葉と鍵": {key, index, line("mcp:\n  listen: 127.0.0.1:0\n  token_file: %q\n", key)},
 		"別表記":       {key, index, fmt.Sprintf("admin:\n  token_file: %q\n", real+"/./x/../identity.key")},
 		"大文字小文字":    {key, index, line("admin:\n  token_file: %q\n", real, "IDENTITY.key")},
 		"リンク経由":     {key, index, line("admin:\n  token_file: %q\n", linked, "identity.key")},
