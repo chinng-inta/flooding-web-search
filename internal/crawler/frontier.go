@@ -1,6 +1,7 @@
 package crawler
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -183,10 +184,12 @@ func (f *frontier) add(from string, links []string, counted map[string]bool) err
 }
 
 // pickは、次に回るホストを最大nだけ選ぶ。回った回数の少ない順、リンク元の多い順。
+// 同じ順位では、名前の順だとhttpのサイトなどに偏るので、名前のハッシュの順にする。
 // skipにあるドメインは選ばない。選んだドメインはskipに加える。
 func (f *frontier) pick(n int, skip map[string]bool) ([]string, error) {
 	type candidate struct {
 		origin string
+		order  [sha256.Size]byte
 		host
 	}
 	var all []candidate
@@ -197,7 +200,7 @@ func (f *frontier) pick(n int, skip map[string]bool) ([]string, error) {
 				return e
 			}
 			if h.Queued > 0 && h.Failures < maxHostFailures {
-				all = append(all, candidate{string(k), h})
+				all = append(all, candidate{string(k), sha256.Sum256(k), h})
 			}
 			return nil
 		})
@@ -212,7 +215,7 @@ func (f *frontier) pick(n int, skip map[string]bool) ([]string, error) {
 		if a.Refs != b.Refs {
 			return b.Refs - a.Refs
 		}
-		return strings.Compare(a.origin, b.origin)
+		return bytes.Compare(a.order[:], b.order[:])
 	})
 	var out []string
 	for _, c := range all {

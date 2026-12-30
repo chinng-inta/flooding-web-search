@@ -15,6 +15,8 @@ type Result struct {
 	Classifier record.Classification
 	// Harmfulは、違法、性的、詐欺、個人情報を晒すなど、配るべきでないと判定したこと。
 	Harmful bool
+	// Uselessは、ログイン画面やエラー画面など、検索結果として役に立たないと判定したこと。
+	Useless bool
 }
 type Classifier interface {
 	Classify(context.Context, Input) (Result, error)

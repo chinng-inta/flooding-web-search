@@ -163,13 +163,28 @@ func TestWebLimits(t *testing.T) {
 	}
 }
 
+func TestWebFollowsMovedHost(t *testing.T) {
+	w := newWeb(t, map[string]reply{
+		"a.test/":      {301, map[string]string{"Location": "http://www.a.test/"}, ""},
+		"www.a.test/":  page1("A", "", links("/1", "/2", "/3")),
+		"www.a.test/1": page1("A1", "", ""), "www.a.test/2": page1("A2", "", ""), "www.a.test/3": page1("A3", "", ""),
+		"b.test/": {301, map[string]string{"Location": "http://c.test/"}, ""},
+		"c.test/": page1("C", "", ""),
+	})
+	c := Web{Seeds: []string{"http://a.test/", "http://b.test/"}, PerHost: 3, State: filepath.Join(t.TempDir(), "web.db")}
+	urls, report, e := w.run(t, c, classifier.Noop{})
+	if want := []string{"http://c.test/", "http://www.a.test/", "http://www.a.test/1"}; e != nil || !reflect.DeepEqual(urls, want) || report.Fetched != 5 {
+		t.Fatal(urls, report, e)
+	}
+}
+
 func TestWebDropsHarmfulAndStopsOnClassifier(t *testing.T) {
-	w := newWeb(t, map[string]reply{"a.test/": page1("A", "", links("/bad", "/ok")), "a.test/bad": page1("BAD", "", ""), "a.test/ok": page1("OK", "", ""), "b.test/": page1("B", "", "")})
+	w := newWeb(t, map[string]reply{"a.test/": page1("A", "", links("/bad", "/login", "/ok")), "a.test/bad": page1("BAD", "", ""), "a.test/login": page1("LOGIN", "", ""), "a.test/ok": page1("OK", "", ""), "b.test/": page1("B", "", "")})
 	c := Web{Seeds: []string{"http://a.test/"}, State: filepath.Join(t.TempDir(), "web.db")}
 	urls, report, e := w.run(t, c, fake(func(in classifier.Input) (classifier.Result, error) {
-		return classifier.Result{Harmful: in.Title == "BAD"}, nil
+		return classifier.Result{Harmful: in.Title == "BAD", Useless: in.Title == "LOGIN"}, nil
 	}))
-	if e != nil || !reflect.DeepEqual(urls, []string{"http://a.test/", "http://a.test/ok"}) || report.Skipped["harmful"] != 1 {
+	if e != nil || !reflect.DeepEqual(urls, []string{"http://a.test/", "http://a.test/ok"}) || report.Skipped["harmful"] != 1 || report.Skipped["useless"] != 1 {
 		t.Fatal(urls, report, e)
 	}
 	c.Seeds, c.State = []string{"http://a.test/", "http://b.test/"}, filepath.Join(t.TempDir(), "web.db")

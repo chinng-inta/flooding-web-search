@@ -127,7 +127,8 @@ type visit struct {
 	last   time.Time
 	robots *robots
 	write  func(record.Record) error
-	failed int // 続けて取得に失敗した回数
+	failed int    // 続けて取得に失敗した回数
+	moved  string // 最後に見つけた、サイトの外への転送先
 	report Report
 	done   map[string]bool // 書き出したページの正規のURL
 	web    bool            // Web全体の巡回。有害なページを書き出さない
@@ -274,6 +275,7 @@ func (v *visit) page(ctx context.Context, target string) ([]string, error) {
 			skip("redirect")
 		} else {
 			skip("redirect_outside")
+			v.moved = next
 		}
 		return []string{next}, nil
 	}
@@ -356,6 +358,10 @@ func (v *visit) save(ctx context.Context, target, base string, p page) error {
 	v.failures = 0
 	if v.web && result.Harmful {
 		v.report.Skipped["harmful"]++
+		return nil
+	}
+	if v.web && result.Useless {
+		v.report.Skipped["useless"]++
 		return nil
 	}
 	rec.Classifier = result.Classifier

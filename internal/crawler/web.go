@@ -156,6 +156,17 @@ func (c *Crawler) RunWeb(ctx context.Context, write func(record.Record) error) (
 					return
 				}
 				v, e := c.host(ctx, f, o, n, write)
+				// httpからhttpsやwwwへ転送するサイトは多いので、同じドメインの転送先を続けて回る。
+				rest := n - v.report.Fetched
+				if e == nil && v.moved != "" && rest > 0 && origin(v.moved) != o && domainOf(origin(v.moved)) == domainOf(o) {
+					before := v.report
+					v, e = c.host(ctx, f, origin(v.moved), rest, write)
+					v.report.Fetched += before.Fetched
+					v.report.Records += before.Records
+					for k, x := range before.Skipped {
+						v.report.Skipped[k] += x
+					}
+				}
 				mu.Lock()
 				active--
 				left += n - v.report.Fetched // 使わなかった分は、ほかのホストに回す
