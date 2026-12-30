@@ -43,8 +43,11 @@ fws crawl -config crawl.yaml -out records.jsonl
 
 ```sh
 docker compose cp crawl.yaml fws:/data/crawl.yaml
-docker compose exec -T fws fws crawl -config /data/crawl.yaml -out /data/records.jsonl
+docker compose exec -T fws fws crawl -config /data/crawl.yaml -out /data/crawled.jsonl
+docker compose cp fws:/data/crawled.jsonl ../../records.jsonl
 ```
+
+最後の行で、結果をコンテナから取り出し、リポジトリのルートに`records.jsonl`として保存する。コンテナの中のファイル名は、3で投入するファイルと分ける。同じ名前にすると、次に集めるときに書き込めない。
 
 ### 守ること
 
