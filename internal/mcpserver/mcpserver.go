@@ -19,6 +19,7 @@ import (
 	"github.com/chinng-inta/flooding-web-search/internal/config"
 	"github.com/chinng-inta/flooding-web-search/internal/node"
 	"github.com/chinng-inta/flooding-web-search/internal/version"
+	"github.com/chinng-inta/flooding-web-search/skills"
 	"github.com/chinng-inta/flooding-web-search/taxonomy"
 )
 
@@ -80,7 +81,13 @@ func New(endpoint string, client *http.Client) (*mcp.Server, error) {
 	input.Properties["top_k"].Maximum = jsonschema.Ptr(float64(config.MaxTopK))
 	input.Properties["top_k"].Default = json.RawMessage(strconv.Itoa(defaultTopK))
 
-	s := mcp.NewServer(&mcp.Implementation{Name: "flooding-web-search", Version: version.String()}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "flooding-web-search", Version: version.String()}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{
+		Logging: &mcp.LoggingCapabilities{}, Resources: &mcp.ResourceCapabilities{},
+		Extensions: map[string]any{skillsExtension: map[string]any{}},
+	}})
+	if e := addSkills(s, skills.FS); e != nil {
+		return nil, e
+	}
 	open, closed := true, false
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "search", Title: "分散Web検索", Description: searchDescription, InputSchema: input,

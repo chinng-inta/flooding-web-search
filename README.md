@@ -28,7 +28,7 @@ Go＋Bleve（BM25）＋WebSocketで動く、中央検索サーバーを持たな
 | 死活の確認、警告、停止、稼働中の索引の更新、状態の一覧 | [運用](docs/operations.md) |
 | 分類の一覧を見る | [カテゴリの一覧](docs/categories.md) |
 | ClaudeなどにMCPでつなぐ | [MCPでつなぐ](docs/mcp.md) |
-| AIエージェントでの注意、ツールとHTTP APIの内容を知る | [AIエージェントから使う](docs/agents.md) |
+| AIエージェントでの注意、スキル、ツールとHTTP APIの内容を知る | [AIエージェントから使う](docs/agents.md) |
 | Webクローラーで集めて索引に入れる | [Webクローラーで集めて投入する](docs/crawl-and-ingest.md) |
 | 特定のページやサイトを除外する | [除外リストの運用手順](docs/exclusion-list.md) |
 | 旧版の索引を更新する | [索引の版を更新する](docs/index-migration.md) |

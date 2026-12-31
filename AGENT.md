@@ -60,7 +60,7 @@
 | D20 | ライセンスはAGPL-3.0（`AGPL-3.0-only`）。ソースコードの入手先はビルド時に埋め込み、`fws version`・`fws status -detail`・起動ログに出す。公開ポートには加えない。依存を変えたら`THIRD_PARTY_LICENSES.txt`を作り直す | docs/license.md |
 | D21 | 日本語の辞書は配布物に入れず、最初の起動時に取得する。版とSHA-256を固定し、違う内容は使わない | ADR-0012 |
 | D22 | 検索の期限は時刻と残り時間の両方で送り、受信側は自分の時計で数える。時刻との差は500msまでを通信の遅れ、それを超える分を時計のずれとみなす | ADR-0013 |
-| D23 | AIエージェントの窓口は、標準入出力のMCP（`fws mcp`）、合言葉つきで既定では無効のHTTPのMCP（`mcp.listen`）、ループバック限定のHTTP API。MCPのツールは読み取り専用とし、投入・削除・管理操作は出さない | ADR-0014、ADR-0017 |
+| D23 | AIエージェントの窓口は、標準入出力のMCP（`fws mcp`）、合言葉つきで既定では無効のHTTPのMCP（`mcp.listen`）、ループバック限定のHTTP API。MCPのツールは読み取り専用とし、投入・削除・管理操作は出さない。使い方のスキルは`skills/`を正本とし、MCPからも配る | ADR-0014、ADR-0017、ADR-0018 |
 | D24 | クロールは別コマンド `fws crawl` がJSONLを書き出すところまでを行い、fwsd には組み込まない。設定の `crawl` は `false` のまま。分類に失敗したページは書き出さない | ADR-0015 |
 
 ---
@@ -184,6 +184,7 @@
 │   ├── protocol.md          # ワイヤプロトコル仕様（§6 を正とし、詳細を書く）
 │   └── adr/                 # Architecture Decision Records
 ├── examples/crawl.yaml      # fws crawl の設定の見本
+├── skills/                  # AIエージェントに配るスキル（SKILL.md）の正本
 ├── taxonomy/                # 分類の一覧の正本
 ├── testdata/
 │   └── sample.jsonl         # 投入用サンプル（数百件）
