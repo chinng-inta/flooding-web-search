@@ -27,6 +27,32 @@
 
 索引への投入と削除は、MCPからはできない。
 
+## スキル
+
+検索語の選び方、入れてはいけない情報、0件のときの進め方、結果の読み方をエージェントに教える手順書。[Agent Skills](https://agentskills.io/)の形式で、[skills/flooding-web-search](../skills/flooding-web-search/SKILL.md)にある。プログラムは含まない。
+
+スキルがなくても検索はできる。スキルに書いてあることを、エージェントが必ず守るとは限らない。
+
+### MCPから使う
+
+[MCPでつなぐ](mcp.md)と、[Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview)に対応したエージェントには、スキルも一緒に届く。設定は要らない。対応状況は[実装の一覧](https://github.com/modelcontextprotocol/ext-skills/blob/main/docs/implementations.md)を参照。
+
+Claude Codeでは、バージョン2.1.331以上の対話の画面で使える。`fws`という名前でつないだ場合は、`/fws:flooding-web-search`で呼び出せる。読み込むときに承認を求められることがある。使えない条件は[Claude Codeの文書](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported)を参照。
+
+### コピーして使う
+
+次の場合は、`skills/flooding-web-search`をディレクトリごとコピーする。
+
+- エージェントが、MCPからのスキルに対応していない。Claudeのデスクトップアプリの設定ファイルでつないだ場合も、2026年12月の時点では対応していない。
+- MCPを使わず、`fws search`やHTTP APIで検索させる。
+
+| エージェント | コピー先 |
+|---|---|
+| Claude Code | `~/.claude/skills/flooding-web-search` |
+| そのほか | `~/.agents/skills/flooding-web-search`が広く使われている。エージェントの文書で確かめる |
+
+ディレクトリの名前は変えない。ピアを更新したときは、コピーし直す。MCPから届いている場合は、コピーは要らない。
+
 ## HTTP API
 
 `api_listen`（既定は`127.0.0.1:8080`）で待ち受ける。同じホストのループバックIPからだけ使える。Dockerの例では、コンテナの中からだけ使える。

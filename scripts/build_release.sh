@@ -18,6 +18,8 @@ for target in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; d
 		-o "dist/$name/" ./cmd/fwsd ./cmd/fws
 	cp LICENSE THIRD_PARTY_LICENSES.txt README.md CHANGELOG.md "dist/$name/"
 	cp deploy/quickstart/config.example.yaml "dist/$name/"
+	mkdir "dist/$name/skills"
+	cp -R skills/flooding-web-search "dist/$name/skills/"
 	if [ "$os" = windows ]; then
 		(cd dist && python3 -m zipfile -c "$name.zip" "$name")
 	else

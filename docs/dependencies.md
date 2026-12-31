@@ -8,7 +8,7 @@ BM25は[公式Bleveのテスト](https://github.com/blevesearch/bleve/blob/v2.5.
 
 BleveのmoduleにはFaiss等が推移依存として現れるが、vectorsビルドタグを有効にせず、`CGO_ENABLED=0`でdaemonとCLIをビルドする。race detectorの検査時だけGoの要件でCGO_ENABLED=1を使用する。MVPの出荷バイナリにはcgoを使わない。
 
-MCPサーバー（`fws mcp`）には[公式のGo SDK](https://github.com/modelcontextprotocol/go-sdk) v1.9.1と、引数の制約を書くための`google/jsonschema-go`を使う。仕様の版ごとの違いを自作で追わないため（[ADR-0014](adr/0014-agent-interface.md)）。
+MCPサーバー（`fws mcp`）には[公式のGo SDK](https://github.com/modelcontextprotocol/go-sdk) v1.9.1と、引数の制約を書くための`google/jsonschema-go`を使う。仕様の版ごとの違いを自作で追わないため（[ADR-0014](adr/0014-agent-interface.md)）。Skills over MCPは、SDKの対応した版が公開されるまで、独自メソッドとして加えている（[ADR-0018](adr/0018-agent-skill.md)）。
 
 クローラー（`fws crawl`）のHTMLの解析と文字コードの変換には、`golang.org/x/net`のhtmlとhtml/charsetを使う。Web全体の巡回の記録には、索引のblevesearchも使っている`go.etcd.io/bbolt`を使う。分類サービスの各社のSDKは使わず、標準ライブラリで呼ぶ（[ADR-0015](adr/0015-crawler-and-classifiers.md)）。
 
