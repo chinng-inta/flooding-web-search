@@ -41,7 +41,7 @@ Claude Codeでは、バージョン2.1.331以上の対話の画面で使える�
 
 ### コピーして使う
 
-次の場合は、`skills/flooding-web-search`をディレクトリごとコピーする。
+次の場合は、`skills/flooding-web-search`をディレクトリごとコピーする。[Releases](https://github.com/chinng-inta/flooding-web-search/releases)の圧縮ファイル（v0.1.1以降）にも、同じ場所に入っている。
 
 - エージェントが、MCPからのスキルに対応していない。Claudeのデスクトップアプリの設定ファイルでつないだ場合も、2026年12月の時点では対応していない。
 - MCPを使わず、`fws search`やHTTP APIで検索させる。
