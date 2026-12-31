@@ -2,7 +2,7 @@
 
 書き方は[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)に沿う。版の付け方は[配布の手順](docs/release.md#版の付け方)を参照。
 
-## 未公開
+## v0.1.0 - 2026-12-31
 
 最初の公開版。通信仕様は3.0。
 
