@@ -235,6 +235,7 @@
   "error.peer_duplicate": "Já há na lista um retransmissor com o mesmo endereço ou chave.",
   "error.peer_too_many": "Há retransmissores demais selecionados.",
   "error.confirm_serve": "Confirme antes de compartilhar.",
+  "error.settings_changed": "Estas configurações foram alteradas em outro lugar. Confira as configurações atuais e tente novamente.",
   "error.guard_invalid": "A palavra é curta demais, já está na lista ou a substituta contém uma palavra protegida.",
   "error.query_blocked": "Nada foi enviado, porque a busca contém uma palavra protegida ou algo que parece pessoal.",
   "error.busy": "Buscas demais ao mesmo tempo. Aguarde alguns segundos.",

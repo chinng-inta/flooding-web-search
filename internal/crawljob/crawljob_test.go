@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -192,6 +193,35 @@ func TestAutoIngestRetiresOlderPending(t *testing.T) {
 		f.Wait()
 		if p, _ := f.Pending(); len(p) != 2 || p[1].Title != "T1" {
 			t.Fatal(p)
+		}
+	}
+}
+
+// 巡回の間に手動の確認へ変えたら、始めたときの設定で索引に入れない。逆に変えても、確認を省かない。
+func TestSwitchingHandlingDuringRun(t *testing.T) {
+	for _, auto := range []bool{true, false} {
+		f := open(t, t.TempDir(), "hang")
+		var now atomic.Bool
+		now.Store(auto)
+		set := f.set
+		f.Settings = func() settings.Crawler { s := set; s.AutoIngest = now.Load(); return s }
+		if e := f.Start(context.Background(), false); e != nil {
+			t.Fatal(e)
+		}
+		now.Store(!auto)
+		f.Reschedule()
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if recs, _ := readRecords(f.file("output.jsonl")); len(recs) == 2 {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatal("集まらない")
+			}
+		}
+		f.Stop()
+		f.Wait()
+		if p, _ := f.Pending(); len(p) != 1 || len(f.got) != 0 {
+			t.Fatal("確認せずに索引へ入れた", auto, p, f.got)
 		}
 	}
 }

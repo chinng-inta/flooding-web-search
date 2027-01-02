@@ -76,7 +76,7 @@ func TestEveryMessageHasWords(t *testing.T) {
 	for _, s := range []string{"ok", "failed", "stopped", "interrupted"} {
 		need = append(need, "crawl.result."+s)
 	}
-	for _, name := range []string{"peer_invalid", "peer_duplicate", "save_failed", "link_expired", "session_expired", "too_large", "invalid_request", "query_blocked", "busy", "shutting_down", "invalid_query", "confirm_serve", "guard_invalid", "crawl_running", "crawl_not_set", "crawl_pending_full", "crawl_no_key", "crawl_changed", "crawl_provider", "key_invalid", "crawl_failed", "key_failed", "import_invalid", "public_peer", "offline", "unknown"} {
+	for _, name := range []string{"peer_invalid", "peer_duplicate", "save_failed", "link_expired", "session_expired", "too_large", "invalid_request", "query_blocked", "busy", "shutting_down", "invalid_query", "confirm_serve", "guard_invalid", "settings_changed", "crawl_running", "crawl_not_set", "crawl_pending_full", "crawl_no_key", "crawl_changed", "crawl_provider", "key_invalid", "crawl_failed", "key_failed", "import_invalid", "public_peer", "offline", "unknown"} {
 		need = append(need, "error."+name)
 	}
 	for _, k := range need {

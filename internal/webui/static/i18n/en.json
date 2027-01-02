@@ -235,6 +235,7 @@
   "error.peer_duplicate": "A relay with the same address or key is already listed.",
   "error.peer_too_many": "Too many relays are selected.",
   "error.confirm_serve": "Confirm before sharing.",
+  "error.settings_changed": "These settings were changed elsewhere. Check the current settings and try again.",
   "error.guard_invalid": "The word is too short, already listed, or its replacement contains a protected word.",
   "error.query_blocked": "Nothing was sent, because the search contains a protected word or something that looks personal.",
   "error.busy": "Too many searches at once. Wait a few seconds.",

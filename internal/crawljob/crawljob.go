@@ -182,8 +182,11 @@ func (r *Runner) checked() time.Time {
 	return r.state.Checked
 }
 
-// Rescheduleは予定を変えたときに呼ぶ。変える前の時刻を、逃した予定として扱わない。
+// Rescheduleは設定を変えたときに呼ぶ。変える前の時刻を、逃した予定として扱わない。
+// 戻った後は、変える前の設定で索引に入れることはない。
 func (r *Runner) Reschedule() {
+	r.files.Lock()   // 前の設定で索引に入れている途中なら、終わるのを待つ
+	r.files.Unlock() //nolint:staticcheck
 	r.mu.Lock()
 	r.state.Checked = time.Now().UTC()
 	if e := r.persist(); e != nil {
@@ -558,12 +561,16 @@ func (r *Runner) merge(recs []record.Record) (rest []record.Record, e error) {
 
 // ingestNowは、確認を待たずに索引へ入れる。同じページの古い確認待ちは、後から承認して索引を巻き戻せないよう外す。
 // 途中で失敗したり止まったりしても、確認待ちには新しいほうが残る。
+// 巡回の間に手動の確認へ変わっていれば、索引に入れずに確認待ちに残す。
 func (r *Runner) ingestNow(ctx context.Context, recs []record.Record) (added, excluded int, err error) {
 	r.files.Lock()
 	defer r.files.Unlock()
 	rest, e := r.merge(recs)
 	if e != nil {
 		return 0, 0, e
+	}
+	if !r.Settings().AutoIngest {
+		return 0, 0, nil
 	}
 	if added, excluded, e = r.Ingest(ctx, recs); e != nil {
 		return 0, 0, e

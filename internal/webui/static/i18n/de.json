@@ -235,6 +235,7 @@
   "error.peer_duplicate": "Ein Relay mit derselben Adresse oder demselben Schlüssel steht bereits in der Liste.",
   "error.peer_too_many": "Es sind zu viele Relays ausgewählt.",
   "error.confirm_serve": "Bitte vor der Freigabe bestätigen.",
+  "error.settings_changed": "Diese Einstellungen wurden an anderer Stelle geändert. Prüfen Sie die aktuellen Einstellungen und versuchen Sie es erneut.",
   "error.guard_invalid": "Das Wort ist zu kurz, bereits in der Liste, oder sein Ersatz enthält ein geschütztes Wort.",
   "error.query_blocked": "Es wurde nichts gesendet, denn die Suche enthält ein geschütztes Wort oder etwas, das persönlich aussieht.",
   "error.busy": "Zu viele Suchen gleichzeitig. Warten Sie einige Sekunden.",

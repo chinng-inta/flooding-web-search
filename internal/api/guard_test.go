@@ -43,11 +43,20 @@ func TestProtectedWordsNeverReachPeers(t *testing.T) {
 	if w := call(h, "GET", "/v1/admin/query-guard", "", ""); w.Code != 401 {
 		t.Fatal("合言葉なしで守る語を見せた", w.Code)
 	}
+	revised := func(body string) string {
+		return strings.TrimSuffix(body, "}") + `,"revision":"` + g.Current().Revision + `"}`
+	}
 	words := `{"words":[{"word":"山田太郎","action":"replace","replace":"人名"},{"word":"極秘計画","action":"block"}],"allow":[]}`
-	if w := call(h, "PUT", "/v1/admin/query-guard", "right", words); w.Code != 200 {
+	first := revised(words)
+	if w := call(h, "PUT", "/v1/admin/query-guard", "right", first); w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}
-	if w := call(h, "PUT", "/v1/admin/query-guard", "right", `{"words":[{"word":"x","action":"block"}]}`); w.Code != 400 {
+	for _, old := range []string{first, words} {
+		if w := call(h, "PUT", "/v1/admin/query-guard", "right", old); w.Code != 409 {
+			t.Fatal("古い内容での変更を受け付けた", w.Code, w.Body)
+		}
+	}
+	if w := call(h, "PUT", "/v1/admin/query-guard", "right", revised(`{"words":[{"word":"x","action":"block"}]}`)); w.Code != 400 {
 		t.Fatal(w.Code, w.Body)
 	}
 	if w := call(h, "POST", "/v1/admin/query-guard/check", "right", `{"query":"山田太郎"}`); !strings.Contains(w.Body.String(), `"sent_query":"人名"`) {

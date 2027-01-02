@@ -243,18 +243,31 @@ function guardPanel() {
   const line = status(), body = h('div', {});
   box.append(body, line);
   let now;
-  const save = async (next) => { now = await api('PUT', '/api/guard', next); draw(); return t('common.saved'); };
+  // editは、今の内容に加える変更。開いている間にほかで変わっていたら、新しい内容にもう一度加える。
+  const save = async (edit) => {
+    for (let left = 5; ; left--) {
+      const { words, allow, stop, revision } = now;
+      try {
+        now = await api('PUT', '/api/guard', { words, allow, stop, ...edit(now), revision });
+        draw();
+        return t('common.saved');
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== 'settings_changed' || !left) throw e;
+        now = await api('GET', '/api/guard');
+      }
+    }
+  };
   function draw() {
     const word = h('input', { autocomplete: 'off', maxlength: '80' }), to = h('input', { autocomplete: 'off', maxlength: '80' });
     const action = h('select', {}, h('option', { value: 'replace' }, t('guard.replace')), h('option', { value: 'block' }, t('guard.block')));
     const toField = field(t('guard.to'), to, t('guard.toHint'));
     action.addEventListener('change', () => { toField.hidden = action.value !== 'replace'; });
-    const add = button(t('guard.add'), 'main', () => busy(add, line, () => save({ words: [...now.words, { word: word.value, action: action.value, replace: action.value === 'replace' ? to.value : '' }], allow: now.allow, stop: now.stop })));
+    const add = button(t('guard.add'), 'main', () => busy(add, line, () => save((v) => ({ words: [...v.words, { word: word.value, action: action.value, replace: action.value === 'replace' ? to.value : '' }] }))));
     const found = h('select', {}, h('option', { value: '' }, t('guard.strip')), h('option', { value: 'stop', selected: now.stop }, t('guard.block')));
-    found.addEventListener('change', () => busy(found, line, () => save({ words: now.words, allow: now.allow, stop: found.value === 'stop' })));
+    found.addEventListener('change', () => busy(found, line, () => save(() => ({ stop: found.value === 'stop' }))));
     fill(body,
-      now.words.length ? h('ul', { class: 'list' }, ...now.words.map((w, i) => {
-        const drop = button(t('guard.remove'), 'plain', () => busy(drop, line, () => save({ words: now.words.filter((_, j) => j !== i), allow: now.allow, stop: now.stop })));
+      now.words.length ? h('ul', { class: 'list' }, ...now.words.map((w) => {
+        const drop = button(t('guard.remove'), 'plain', () => busy(drop, line, () => save((v) => ({ words: v.words.filter((x) => x.word !== w.word) }))));
         drop.setAttribute('aria-label', `${t('guard.remove')}: ${w.word}`);
         const what = w.action === 'block' ? t('guard.isBlocked') : w.replace ? t('guard.isReplaced', { to: w.replace }) : t('guard.isRemoved');
         return h('li', { class: 'peer' }, h('label', {}, h('strong', { class: 'addr' }, w.word), h('span', { class: 'hint addr' }, what)), drop);
@@ -263,7 +276,7 @@ function guardPanel() {
       h('h3', {}, t('guard.kinds')), h('p', { class: 'quiet' }, t('guard.kindsAbout')), field(t('guard.action'), found),
       ...now.kinds.map((k) => {
         const box = check(t(`kind.${k}`), !now.allow.includes(k), () => busy(box.input, line, async () => {
-          try { return await save({ words: now.words, allow: now.kinds.filter((x) => (x === k ? !box.input.checked : now.allow.includes(x))), stop: now.stop }); } catch (e) { box.input.checked = !box.input.checked; throw e; }
+          try { return await save((v) => ({ allow: v.kinds.filter((x) => (x === k ? !box.input.checked : v.allow.includes(x))) })); } catch (e) { box.input.checked = !box.input.checked; throw e; }
         }));
         return box;
       }),
@@ -308,7 +321,7 @@ function crawlerPanel(locked) {
   const report = h('div', { 'aria-live': 'polite' }), form = h('div', {}), line = status(), pending = h('div', {});
   box.append(report, pending, form);
   let now, showing = false;
-  const act = (b, path, done) => busy(b, line, async () => { now = await api('POST', path); return t(done); }).then(drawReport);
+  const act = (b, path, done) => busy(b, line, async () => { now = { ...await api('POST', path), settings: now.settings, revision: now.revision }; return t(done); }).then(drawReport);
 
   function drawReport() {
     const parts = [], last = now.last;
@@ -423,8 +436,10 @@ function crawlerPanel(locked) {
     });
     const store = (confirm) => async () => {
       try {
-        now = await api('PUT', '/api/crawler', { settings: collect(), confirm });
+        now = await api('PUT', '/api/crawler', { settings: collect(), revision: now.revision, confirm });
       } catch (e) {
+        // 開いている間に、ほかの画面で変わっていた。新しい設定を見せて、もう一度変えてもらう。
+        if (e instanceof ApiError && e.code === 'settings_changed') { now = await api('GET', '/api/crawler'); drawForm(); }
         if (!(e instanceof ApiError) || e.code !== 'confirm_auto') throw e;
         const yes = button(t('crawl.autoYes'), 'main', () => busy(yes, line, store(true))), no = button(t('common.cancel'), '', () => fill(ask));
         fill(ask, h('div', { class: 'notice' }, h('p', {}, t('crawl.autoAsk')), h('div', { class: 'row' }, yes, no)));
@@ -460,7 +475,7 @@ function crawlerPanel(locked) {
     if (!now) return;
     const was = now.running;
     const fresh = await api('GET', '/api/crawler', undefined, true);
-    now = { ...fresh, settings: now.settings, providers: now.providers };
+    now = { ...fresh, settings: now.settings, revision: now.revision, providers: now.providers };
     if (!showing || was && !now.running) drawReport();
   };
   return box;

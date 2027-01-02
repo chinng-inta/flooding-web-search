@@ -70,17 +70,30 @@ func protect(f *flag.FlagSet, args []string) error {
 		raw, _ := json.Marshal(map[string]string{"query": value})
 		return admin(c, path+"/check", "application/json", raw)
 	}
+	// 画面などがほかで変えた直後なら、新しい内容に、もう一度変更を加える。
+	for range 5 {
+		if stale, err := change(c, path, action, value, replace, f); !stale {
+			return err
+		} else {
+			e = err
+		}
+	}
+	return e
+}
+
+// changeは、今の内容を読み、1つの変更を加えて戻す。staleは、その間にほかで変わったこと。
+func change(c config.Config, path, action, value string, replace *string, f *flag.FlagSet) (stale bool, e error) {
 	res, e := adminDo(c, http.MethodGet, path, "", nil)
 	if e != nil {
-		return e
+		return false, e
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return show(res, nil)
+		return false, show(res, nil)
 	}
-	var s queryguard.Settings
+	var s queryguard.Revised
 	if e = json.NewDecoder(res.Body).Decode(&s); e != nil {
-		return e
+		return false, e
 	}
 	switch action {
 	case "list":
@@ -88,7 +101,7 @@ func protect(f *flag.FlagSet, args []string) error {
 		for _, p := range queryguard.Patterns {
 			kinds[p.Kind] = !slices.Contains(s.Allow, p.Kind)
 		}
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"words": s.Words, "kinds": kinds, "found": map[bool]string{false: "remove", true: "stop"}[s.Stop]})
+		return false, json.NewEncoder(os.Stdout).Encode(map[string]any{"words": s.Words, "kinds": kinds, "found": map[bool]string{false: "remove", true: "stop"}[s.Stop]})
 	case "add":
 		w := queryguard.Word{Word: value, Action: queryguard.ActionBlock}
 		f.Visit(func(x *flag.Flag) {
@@ -100,11 +113,11 @@ func protect(f *flag.FlagSet, args []string) error {
 	case "remove":
 		n := len(s.Words)
 		if s.Words = slices.DeleteFunc(s.Words, func(o queryguard.Word) bool { return o.Word == value }); len(s.Words) == n {
-			return fmt.Errorf("その語は登録されていません")
+			return false, fmt.Errorf("その語は登録されていません")
 		}
 	case "found":
 		if value != "remove" && value != "stop" {
-			return fmt.Errorf("-setはremoveかstopです")
+			return false, fmt.Errorf("-setはremoveかstopです")
 		}
 		s.Stop = value == "stop"
 	case "allow":
@@ -114,7 +127,8 @@ func protect(f *flag.FlagSet, args []string) error {
 	}
 	raw, e := json.Marshal(s)
 	if e != nil {
-		return e
+		return false, e
 	}
-	return show(adminDo(c, http.MethodPut, path, "application/json", raw))
+	res, e = adminDo(c, http.MethodPut, path, "application/json", raw)
+	return e == nil && res.StatusCode == http.StatusConflict, show(res, e)
 }

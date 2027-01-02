@@ -11,7 +11,7 @@ AIエージェントから使うには、MCPの設定を手で書き、対応し
 
 1. 接続のしかたごとに、3つのプラグインを`plugins/`に置く。同じPCの実行ファイル、同じPCのDocker、別のPCのピア。利用者は1つだけを入れる。
 2. Claude Code用の`.claude-plugin/plugin.json`と、共通形式[Agent Plugins 1.0](https://agent-plugins.org/specification)の`plugin.json`・`mcp.json`の両方を持つ。別のPC用は、暗号化しないLANの接続と秘密の値の入力を共通形式で表せないため、Claude Code用だけにする。
-3. スキルの正本は`skills/`のまま変えない。`scripts/build_plugins.py`が`plugins/`へコピーし、CIが食い違いを調べる。プラグインは自分のディレクトリの外を参照できないため。
+3. スキルの正本は`skills/`のまま変えない。`scripts/build_plugins.py`が`plugins/`へコピーし、CIが食い違いを調べる。作ったファイルを`plugins/generated.json`に記録し、作り直すときは、そこにあるものだけを消す。プラグインは自分のディレクトリの外を参照できないため。
 4. リポジトリをそのままマーケットプレイスにする（`.claude-plugin/marketplace.json`）。
 5. プラグインに、実行ファイル、フック、検索の確認を省く設定を入れない。合言葉は、エージェントの秘密の値の保存場所に入れる。
 

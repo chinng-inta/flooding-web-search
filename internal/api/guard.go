@@ -11,15 +11,15 @@ import (
 // guardは、検索語の保護の設定と、送らずに試す窓口を加える。
 func guard(mux *http.ServeMux, g *queryguard.Guard, protect func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /v1/admin/query-guard", protect(func(w http.ResponseWriter, _ *http.Request) {
-		jsonResponse(w, 200, g.Settings())
+		jsonResponse(w, 200, g.Current())
 	}))
 	mux.HandleFunc("PUT /v1/admin/query-guard", protect(func(w http.ResponseWriter, r *http.Request) {
-		var s queryguard.Settings
+		var s queryguard.Revised
 		if e := decode(r, &s); e != nil {
 			adminError(w, 400, e)
 			return
 		}
-		saved, e := g.Update(func(now *queryguard.Settings) error { *now = s; return nil })
+		saved, e := g.Replace(s)
 		if e != nil {
 			guardError(w, e)
 			return
@@ -60,6 +60,8 @@ func guardError(w http.ResponseWriter, e error) {
 	status := 400
 	if errors.As(e, &save) {
 		status = 500
+	} else if errors.Is(e, queryguard.ErrStale) {
+		status = 409
 	}
 	adminError(w, status, e)
 }

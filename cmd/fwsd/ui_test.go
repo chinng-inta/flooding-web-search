@@ -286,7 +286,14 @@ func TestScreenKeepsKeysAndHoldsPages(t *testing.T) {
 	if hits(d, "bread") != 1 || s.ok("GET", "/api/crawler/pending", nil)["total"] != float64(0) {
 		t.Fatal("選んだ1件だけが入っていない")
 	}
-	s.ok("PUT", "/api/guard", map[string]any{"words": []map[string]string{{"word": "secretname", "action": "block"}}, "allow": []string{}})
+	// 開いたままの古い画面が、ほかで足した守る語や、変えた巡回の設定を戻さない。
+	old := s.ok("GET", "/api/guard", nil)["revision"]
+	s.ok("PUT", "/api/guard", map[string]any{"words": []map[string]string{{"word": "secretname", "action": "block"}}, "allow": []string{}, "revision": old})
+	s.fails("PUT", "/api/guard", map[string]any{"words": []any{}, "allow": []string{"phone"}, "revision": old}, 409, "settings_changed")
+	crawl := map[string]any{"mode": "sites", "agent": "test/1.0 (+https://www.example.net/bot)", "seeds": []string{"https://www.example.com/"}, "limit": 5}
+	old = s.ok("GET", "/api/crawler", nil)["revision"]
+	s.ok("PUT", "/api/crawler", map[string]any{"settings": crawl, "revision": old})
+	s.fails("PUT", "/api/crawler", map[string]any{"settings": crawl, "revision": old}, 409, "settings_changed")
 	s.fails("POST", "/api/search", map[string]string{"query": "secretname bread"}, 422, "query_blocked")
 	if got := s.ok("POST", "/api/search", map[string]string{"query": "taro@gmail.com bread"}); got["sent_query"] != "bread" || len(got["hits"].([]any)) != 1 {
 		t.Fatal(got)

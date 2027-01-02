@@ -235,6 +235,7 @@
   "error.peer_duplicate": "Un relais ayant la même adresse ou la même clé figure déjà dans la liste.",
   "error.peer_too_many": "Trop de relais sont sélectionnés.",
   "error.confirm_serve": "Confirmez avant de partager.",
+  "error.settings_changed": "Ces réglages ont été modifiés ailleurs. Vérifiez les réglages actuels et réessayez.",
   "error.guard_invalid": "Le mot est trop court, déjà dans la liste, ou son remplacement contient un mot protégé.",
   "error.query_blocked": "Rien n’a été envoyé, car la recherche contient un mot protégé ou un élément qui semble personnel.",
   "error.busy": "Trop de recherches à la fois. Patientez quelques secondes.",

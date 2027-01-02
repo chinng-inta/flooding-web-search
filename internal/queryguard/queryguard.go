@@ -4,6 +4,8 @@ package queryguard
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,6 +75,8 @@ type Guard struct {
 	mu   sync.RWMutex
 	set  Settings
 	list []word
+	// blocksは、listのうち検索を止める語だけ。
+	blocks []word
 }
 
 // Openは保存した内容を読む。ファイルがなければ、登録なしで始める。
@@ -105,7 +109,7 @@ func Open(path string) (*Guard, error) {
 		// 守られないまま検索を続けないよう、起動を止める。
 		return nil, fmt.Errorf("守る語の一覧 %s が壊れています。直すか、別の名前に変えてから起動してください: %w", path, e)
 	}
-	g.set = s
+	g.set, g.blocks = s, blocking(g.list)
 	return g, nil
 }
 
@@ -139,9 +143,39 @@ func (g *Guard) Update(change func(*Settings) error) (Settings, error) {
 		return Settings{}, &SaveError{e}
 	}
 	g.mu.Lock()
-	g.set, g.list = s, list
+	g.set, g.list, g.blocks = s, list, blocking(list)
 	g.mu.Unlock()
 	return g.Settings(), nil
+}
+
+// Revisedは、内容と、その版。
+type Revised struct {
+	Settings
+	Revision string `json:"revision"`
+}
+
+// ErrStaleは、見てから変えるまでの間に、ほかの画面やコマンドが内容を変えたことを表す。
+var ErrStale = errors.New("守る語の設定が、ほかで変わりました。今の内容を見てから、もう一度変えてください")
+
+// Currentは今の内容を、版と一緒に返す。
+func (g *Guard) Current() Revised { return revised(g.Settings()) }
+
+func revised(s Settings) Revised {
+	raw, _ := json.Marshal(s) // 文字列と真偽だけなので、必ず書き出せる
+	sum := sha256.Sum256(raw)
+	return Revised{s, hex.EncodeToString(sum[:])}
+}
+
+// Replaceは、nextの版が今の内容と同じときだけ、nextに置き換える。古い一覧で、ほかで足した語を消さないため。
+func (g *Guard) Replace(next Revised) (Revised, error) {
+	s, e := g.Update(func(now *Settings) error {
+		if revised(*now).Revision != next.Revision {
+			return ErrStale
+		}
+		*now = next.Settings
+		return nil
+	})
+	return revised(s), e
 }
 
 // SaveErrorは、内容ではなく保存に失敗したことを表す。
@@ -151,6 +185,10 @@ func (e *SaveError) Error() string {
 	return "守る語の一覧を保存できません: " + e.Err.Error()
 }
 func (e *SaveError) Unwrap() error { return e.Err }
+
+func blocking(list []word) []word {
+	return slices.DeleteFunc(slices.Clone(list), func(w word) bool { return w.Action != ActionBlock })
+}
 
 // prepareは内容を確かめ、照合用の形を作る。長い語を先に調べる。
 func prepare(s Settings) (Settings, []word, error) {
@@ -206,11 +244,12 @@ func (g *Guard) Apply(text string) (Result, error) {
 		return Result{Text: text}, nil
 	}
 	g.mu.RLock()
-	list, allow, stop := g.list, g.set.Allow, g.set.Stop
+	list, blocks, allow, stop := g.list, g.blocks, g.set.Allow, g.set.Stop
 	g.mu.RUnlock()
 	f := fold(text)
 	matches := find(f, list)
-	blocked := slices.ContainsFunc(matches, func(m match) bool { return m.word.Action == ActionBlock })
+	// 止める語は、長い語の置き換えに含まれていても、重なっていても見つける。
+	blocked := len(find(f, blocks)) > 0
 	// 語を置き換える前の文で書式を調べる。置き換えで書式が崩れ、残りが送られるのを防ぐ。
 	removed := detect(f, allow)
 	if blocked || stop && len(removed) > 0 {
@@ -225,7 +264,11 @@ func (g *Guard) Apply(text string) (Result, error) {
 		if text, ok = strip(text, allow); !ok {
 			return Result{}, &Blocked{removed}
 		}
-		matches = find(fold(text), list)
+		f = fold(text)
+		if len(find(f, blocks)) > 0 {
+			return Result{}, &Blocked{[]string{KindWord}} // 取り除いて前後が並び、止める語になった
+		}
+		matches = find(f, list)
 	}
 	if len(matches) == 0 && len(removed) == 0 {
 		return Result{Text: text}, nil

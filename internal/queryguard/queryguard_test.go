@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/chinng-inta/flooding-web-search/internal/config"
 )
 
 func with(t *testing.T, s Settings) *Guard {
@@ -124,6 +126,58 @@ func TestWords(t *testing.T) {
 	}
 	if sent, replaced, e := g.Protect("天気", "/Technology", "ja"); e != nil || replaced || sent != "天気" {
 		t.Error("普通の絞り込みを止める")
+	}
+}
+
+// 止める語は、置き換える長い語に含まれていても、重なっていても、検索を止める。
+func TestBlockWinsOverLongerReplacement(t *testing.T) {
+	g := with(t, Settings{Words: []Word{
+		{"青空", ActionBlock, ""}, {"青空計画", ActionReplace, "事業"}, {"新しい計", ActionReplace, "案"}, {"計画書", ActionBlock, ""},
+		{"秘密", ActionBlock, ""},
+	}})
+	for _, in := range []string{"青空計画 予算", "青空", "新しい計画書", "秘 a@example.com 密 予算"} {
+		if r, e := g.Apply(in); e == nil {
+			t.Errorf("%q: 止めない %+v", in, r)
+		}
+	}
+	if r, e := g.Apply("新しい計 予算"); e != nil || r.Text != "案 予算" {
+		t.Error(r, e)
+	}
+}
+
+// 取り除ける数は、上限ちょうどまで。
+func TestRemovalLimit(t *testing.T) {
+	g := with(t, Settings{})
+	for n := config.MaxQueryGuardRemovals - 1; n <= config.MaxQueryGuardRemovals+1; n++ {
+		r, e := g.Apply(strings.Repeat("a@example.com x ", n) + "パン")
+		if ok := n <= config.MaxQueryGuardRemovals; (e == nil) != ok || ok && r.Text != strings.Repeat("x ", n)+"パン" {
+			t.Error(n, r, e)
+		}
+	}
+}
+
+// 古い一覧をもとにした変更で、その後に足した語を消さない。
+func TestStaleReplaceKeepsNewWords(t *testing.T) {
+	g := with(t, Settings{Words: []Word{{"最初の語", ActionBlock, ""}}})
+	old := g.Current()
+	latest := g.Current()
+	latest.Words = append(latest.Words, Word{"後の語", ActionBlock, ""})
+	if _, e := g.Replace(latest); e != nil {
+		t.Fatal(e)
+	}
+	old.Allow = []string{"phone"}
+	for _, revision := range []string{old.Revision, ""} {
+		old.Revision = revision
+		if _, e := g.Replace(old); !errors.Is(e, ErrStale) {
+			t.Fatal("古い一覧を受け付けた", e)
+		}
+	}
+	if _, e := g.Apply("後の語"); e == nil {
+		t.Fatal("後で足した語が消えた")
+	}
+	again, _ := Open(g.path)
+	if again.Current().Revision != g.Current().Revision {
+		t.Fatal("起動し直すと版が変わる")
 	}
 }
 

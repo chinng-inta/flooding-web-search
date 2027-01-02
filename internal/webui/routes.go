@@ -113,8 +113,13 @@ func (s *Server) state(ctx context.Context) map[string]any {
 	return out
 }
 
-// errConfirmServeは、提供を始める前に、利用者の確認が要ることを表す。
-var errConfirmServe = errors.New("提供を始める確認が要ります")
+var (
+	// 確認していないものが公開される前に、利用者の確認が要ることを表す。
+	errConfirmServe = errors.New("提供を始める確認が要ります")
+	errConfirmAuto  = errors.New("確認を省いて公開する確認が要ります")
+	// errStaleは、画面が見ている間に、ほかで設定が変わったことを表す。
+	errStale = errors.New("設定が、ほかで変わりました")
+)
 
 // updateは設定を変えて保存する。公開ピアでは、表示言語のほかは変えられない。
 func (s *Server) update(w http.ResponseWriter, r *http.Request, change func(*settings.Settings) error, applied func(settings.Settings)) bool {
@@ -124,6 +129,10 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, change func(*set
 		switch {
 		case errors.Is(e, errConfirmServe):
 			fail(w, http.StatusConflict, "confirm_serve", nil)
+		case errors.Is(e, errConfirmAuto):
+			fail(w, http.StatusConflict, "confirm_auto", nil)
+		case errors.Is(e, errStale):
+			fail(w, http.StatusConflict, "settings_changed", nil)
 		case errors.As(e, &p):
 			fail(w, http.StatusBadRequest, p.Code, e)
 		case errors.As(e, &save):
@@ -278,11 +287,15 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/guard", func(w http.ResponseWriter, r *http.Request) { s.replyGuard(w) })
 	mux.HandleFunc("PUT /api/guard", func(w http.ResponseWriter, r *http.Request) {
-		var body queryguard.Settings
+		var body queryguard.Revised
 		if !read(w, r, &body) {
 			return
 		}
-		if _, e := s.Guard.Update(func(now *queryguard.Settings) error { *now = body; return nil }); e != nil {
+		if _, e := s.Guard.Replace(body); e != nil {
+			if errors.Is(e, queryguard.ErrStale) {
+				fail(w, http.StatusConflict, "settings_changed", nil)
+				return
+			}
 			var save *queryguard.SaveError
 			if errors.As(e, &save) {
 				fail(w, http.StatusInternalServerError, "save_failed", e)
@@ -322,12 +335,12 @@ func (s *Server) selectPeers(v *settings.Settings, selected []string) error {
 }
 
 func (s *Server) replyGuard(w http.ResponseWriter) {
-	v := s.Guard.Settings()
+	v := s.Guard.Current()
 	kinds := []string{}
 	for _, p := range queryguard.Patterns {
 		kinds = append(kinds, p.Kind)
 	}
-	reply(w, map[string]any{"words": v.Words, "allow": v.Allow, "stop": v.Stop, "kinds": kinds})
+	reply(w, map[string]any{"words": v.Words, "allow": v.Allow, "stop": v.Stop, "revision": v.Revision, "kinds": kinds})
 }
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {

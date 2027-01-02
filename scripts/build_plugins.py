@@ -20,6 +20,8 @@ SUMMARY = "参加型の分散Web検索を、自分のピアを通して使う。
 # name: (説明, 共通形式のMCPの設定, Claude CodeのMCPの設定, Claude Codeが導入時に尋ねる項目)
 LOCAL = {"command": "fws", "args": ["mcp"]}
 DOCKER = {"command": "docker", "args": ["exec", "-i", "fws-fws-1", "fws", "mcp"]}
+# 作ったファイルの一覧。次に作り直すとき、ここにあるものだけを消してよい。
+RECORD = "plugins/generated.json"
 PLUGINS = {
     "flooding-web-search": (
         SUMMARY + "同じPCで動くfwsdと、PATHにあるfwsコマンドが必要。Search the web through your own flooding-web-search peer.",
@@ -70,11 +72,22 @@ def build():
     return files
 
 
+def compare(root, files):
+    """要らなくなったファイルと、作るか直すファイルを返す。前にこのスクリプトが作ったもの以外は、数えない。"""
+    record = root / RECORD
+    made = json.loads(record.read_bytes()) if record.is_file() else []
+    for name in made:
+        if not name.startswith(("plugins/", ".claude-plugin/")) or ".." in pathlib.PurePosixPath(name).parts:
+            sys.exit(f"{RECORD}に、作るはずのないファイルがあります: {name}")
+    extra = sorted(n for n in set(made) - files.keys() if (root / n).is_file())
+    changed = sorted(n for n, body in files.items() if not (root / n).is_file() or (root / n).read_bytes() != body)
+    return extra, changed
+
+
 def main():
     files = build()
-    current = {p.relative_to(ROOT).as_posix() for d in ("plugins", ".claude-plugin") for p in (ROOT / d).rglob("*") if p.is_file()}
-    extra = sorted(current - files.keys())
-    changed = sorted(n for n, body in files.items() if n not in current or (ROOT / n).read_bytes() != body)
+    files[RECORD] = dump(sorted(files))
+    extra, changed = compare(ROOT, files)
     if "--check" in sys.argv[1:]:
         if extra or changed:
             sys.exit("plugins/が古い。scripts/build_plugins.pyを実行してください: " + ", ".join(extra + changed))

@@ -235,6 +235,7 @@
   "error.peer_duplicate": "同じURLか公開鍵の公開ピアが、すでに一覧にあります。",
   "error.peer_too_many": "選んだ公開ピアが多すぎます。",
   "error.confirm_serve": "公開する前に確認してください。",
+  "error.settings_changed": "この設定は、ほかの画面かコマンドで変わりました。今の設定を確認して、もう一度変えてください。",
   "error.guard_invalid": "語が短すぎるか、すでに登録済みか、置き換えた後の語に守る語が含まれています。",
   "error.query_blocked": "守る語か、個人情報らしいものが含まれるため、送りませんでした。",
   "error.busy": "検索が混み合っています。数秒待ってください。",

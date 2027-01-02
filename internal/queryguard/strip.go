@@ -40,10 +40,13 @@ func numeric(runes []rune) bool {
 
 // stripは、書式で見分けたものを、つながった文字ごと取り除く。残りを送ってよい形にできなければfalseを返す。
 func strip(text string, allow []string) (string, bool) {
-	for range config.MaxQueryGuardRemovals {
+	for removed := 0; ; removed++ {
 		f := fold(text)
 		if len(detect(f, allow)) == 0 {
 			return strings.TrimSpace(text), strings.TrimSpace(text) != ""
+		}
+		if removed == config.MaxQueryGuardRemovals {
+			return "", false
 		}
 		p := parts(f)
 		hits := func(from, to int) []string {
@@ -90,5 +93,4 @@ func strip(text string, allow []string) (string, bool) {
 		start, stop := f.at[p[from][0]][0], f.at[p[end-1][1]-1][1]
 		text = strings.TrimSpace(strings.TrimSpace(text[:start]) + " " + strings.TrimSpace(text[stop:]))
 	}
-	return "", false
 }

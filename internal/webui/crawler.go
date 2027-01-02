@@ -2,6 +2,9 @@ package webui
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -34,7 +37,15 @@ func (s *Server) crawlerState() (map[string]any, error) {
 	for _, id := range []string{"jev", "openai", "gemini"} {
 		providers = append(providers, providerView{id, models[id], s.Crawler.Keys.Source(id), s.Crawler.Keys.HasEnv(id)})
 	}
-	return map[string]any{"settings": s.Settings.Get().Crawler, "running": current, "last": last, "next": stamp(next), "pending": len(pending), "providers": providers, "max_pages": config.MaxCrawlPages}, nil
+	now := s.Settings.Get().Crawler
+	return map[string]any{"settings": now, "revision": revision(now), "running": current, "last": last, "next": stamp(next), "pending": len(pending), "providers": providers, "max_pages": config.MaxCrawlPages}, nil
+}
+
+// revisionは、画面が見ている設定の版。古い画面で、ほかで変えた設定を戻さないために使う。
+func revision(c settings.Crawler) string {
+	raw, _ := json.Marshal(c) // 読み込んだ設定は必ず書き出せる
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 func (s *Server) replyCrawler(w http.ResponseWriter) {
@@ -68,16 +79,23 @@ func (s *Server) crawlerRoutes(mux *http.ServeMux, edit func(string, http.Handle
 	edit("PUT /api/crawler", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Settings settings.Crawler `json:"settings"`
+			Revision string           `json:"revision"`
 			Confirm  bool             `json:"confirm"`
 		}
 		if !read(w, r, &body) {
 			return
 		}
-		if body.Settings.AutoIngest && s.Node.Serving() && !body.Confirm && !s.Settings.Get().Crawler.AutoIngest {
-			fail(w, http.StatusConflict, "confirm_auto", nil)
-			return
-		}
-		if s.update(w, r, func(v *settings.Settings) error { v.Crawler = body.Settings; return nil }, nil) {
+		ok := s.update(w, r, func(v *settings.Settings) error {
+			if revision(v.Crawler) != body.Revision {
+				return errStale
+			}
+			if body.Settings.AutoIngest && s.Settings.Serving(*v) && !body.Confirm && !v.Crawler.AutoIngest {
+				return errConfirmAuto
+			}
+			v.Crawler = body.Settings
+			return nil
+		}, nil)
+		if ok {
 			s.Crawler.Reschedule()
 			s.replyCrawler(w)
 		}

@@ -235,6 +235,7 @@
   "error.peer_duplicate": "Ya hay en la lista un repetidor con la misma dirección o clave.",
   "error.peer_too_many": "Has elegido demasiados repetidores.",
   "error.confirm_serve": "Confírmalo antes de compartir.",
+  "error.settings_changed": "Esta configuración se cambió en otro lugar. Revisa la configuración actual e inténtalo de nuevo.",
   "error.guard_invalid": "La palabra es demasiado corta, ya está en la lista o su sustituta contiene una palabra protegida.",
   "error.query_blocked": "No se ha enviado nada, porque la búsqueda contiene una palabra protegida o algo que parece personal.",
   "error.busy": "Demasiadas búsquedas a la vez. Espera unos segundos.",

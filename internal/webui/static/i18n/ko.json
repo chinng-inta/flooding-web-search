@@ -235,6 +235,7 @@
   "error.peer_duplicate": "같은 주소나 공개 키의 중계 서버가 이미 목록에 있습니다.",
   "error.peer_too_many": "선택한 중계 서버가 너무 많습니다.",
   "error.confirm_serve": "공유하기 전에 확인하세요.",
+  "error.settings_changed": "이 설정이 다른 곳에서 변경되었습니다. 현재 설정을 확인하고 다시 시도하세요.",
   "error.guard_invalid": "단어가 너무 짧거나 이미 목록에 있거나, 바꿀 단어에 보호된 단어가 포함되어 있습니다.",
   "error.query_blocked": "보호된 단어나 개인 정보로 보이는 내용이 포함되어 있어 전송하지 않았습니다.",
   "error.busy": "동시에 검색이 너무 많습니다. 몇 초 기다리세요.",

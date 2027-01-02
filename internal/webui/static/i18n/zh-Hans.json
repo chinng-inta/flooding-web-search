@@ -235,6 +235,7 @@
   "error.peer_duplicate": "列表中已有相同地址或公钥的中继。",
   "error.peer_too_many": "选择的中继太多。",
   "error.confirm_serve": "共享前请先确认。",
+  "error.settings_changed": "这些设置已在其他地方更改。请查看当前设置后重试。",
   "error.guard_invalid": "该词太短、已在列表中，或者替换后的词包含受保护的词。",
   "error.query_blocked": "搜索中包含受保护的词或疑似个人信息，因此没有发送。",
   "error.busy": "搜索过多，请等待几秒。",
