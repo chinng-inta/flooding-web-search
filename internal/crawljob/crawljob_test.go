@@ -162,6 +162,38 @@ func TestChangedPageNeedsAnotherLook(t *testing.T) {
 	}
 }
 
+// 自動で新しい内容を入れた後に、残っていた古い確認待ちを承認して、索引を巻き戻せない。
+func TestAutoIngestRetiresOlderPending(t *testing.T) {
+	for _, old := range []string{"https://e.test/1", "HTTPS://E.test:443/1#top"} {
+		f := open(t, t.TempDir(), "auto")
+		ctx := context.Background()
+		if e := f.addPending([]record.Record{{URL: old, Title: "A"}, {URL: "https://e.test/7", Title: "other"}}); e != nil {
+			t.Fatal(e)
+		}
+		before, _ := f.Pending()
+		f.set.AutoIngest = true
+		f.broken = true
+		_ = f.Start(ctx, false)
+		f.Wait()
+		// 索引に入れられなかったときも、残るのは新しいほうだけ。
+		if p, _ := f.Pending(); len(p) != 2 || p[1].Title != "T1" {
+			t.Fatal(p)
+		}
+		f.broken = false
+		_ = f.Start(ctx, false)
+		f.Wait()
+		if _, _, e := f.Resolve(ctx, []string{Version(before[0])}, nil); !errors.Is(e, ErrChanged) {
+			t.Fatal("古い内容を承認できた", e)
+		}
+		if len(f.got) != 1 || f.got[0].Title != "T1" {
+			t.Fatal(f.got)
+		}
+		if p, _ := f.Pending(); len(p) != 1 || p[0].Title != "other" {
+			t.Fatal("関係のない確認待ちまで変わった", p)
+		}
+	}
+}
+
 // 巡回の開始、確認、状態の表示が重なっても、止まったり壊れたりしない（-raceで読み書きの競合も見る）。
 func TestStartResolveAndStatusOverlap(t *testing.T) {
 	f := open(t, t.TempDir(), "ok")

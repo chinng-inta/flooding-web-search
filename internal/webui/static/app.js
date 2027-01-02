@@ -138,9 +138,22 @@ function addPeer(draw) {
 }
 
 function resetPanel(draw) {
-  const line = status();
-  const b = button(t('reset.button'), '', () => busy(b, line, async () => { ui.state = await api('POST', '/api/settings/reset'); draw(); return t('reset.done'); }));
-  return h('section', {}, h('h2', {}, t('reset.title')), h('p', { class: 'quiet' }, t('reset.about')), h('div', { class: 'row' }, b), line);
+  const line = status(), ask = h('div', {});
+  const send = (confirm) => async () => {
+    try {
+      ui.state = await api('POST', '/api/settings/reset', { confirm });
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== 'confirm_serve') throw e;
+      // 設定ファイルでは提供する。止めている今の状態から戻す前に、もう一度確かめる。
+      askServe(ask, line, send(true), () => b.focus());
+      return '';
+    }
+    fill(ask);
+    draw();
+    return t('reset.done');
+  };
+  const b = button(t('reset.button'), '', () => busy(b, line, send(false)));
+  return h('section', {}, h('h2', {}, t('reset.title')), h('p', { class: 'quiet' }, t('reset.about')), h('div', { class: 'row' }, b), ask, line);
 }
 
 // ---- 検索 ----
@@ -260,15 +273,20 @@ function guardPanel() {
   return box;
 }
 
+// askServeは、索引の提供を始める前に、何が公開されるかを見せて確かめる。
+function askServe(ask, line, start, cancelled) {
+  const yes = button(t('serve.yes'), 'main', () => busy(yes, line, start)), no = button(t('common.cancel'), '', () => { fill(ask); cancelled(); });
+  fill(ask, h('div', { class: 'notice' }, h('p', {}, t('serve.ask', { n: number(ui.state.documents || 0) })), ui.state.auto_ingest ? h('p', {}, t('serve.askAuto')) : null, h('div', { class: 'row' }, yes, no)));
+  yes.focus();
+}
+
 function servePanel(locked) {
   const line = status(), ask = h('div', {});
   const send = (serve) => async () => { ui.state = await api('PUT', '/api/serve', { serve, confirm: serve }); draw(); return t(serve ? 'serve.started' : 'serve.stopped'); };
   const box = check(t('serve.label'), false, () => {
     if (!box.input.checked) { fill(ask); busy(box.input, line, send(false)).then(draw); return; }
     box.input.checked = false;
-    const yes = button(t('serve.yes'), 'main', () => busy(yes, line, send(true))), no = button(t('common.cancel'), '', () => { fill(ask); box.input.focus(); });
-    fill(ask, h('div', { class: 'notice' }, h('p', {}, t('serve.ask', { n: number(ui.state.documents || 0) })), ui.state.auto_ingest ? h('p', {}, t('serve.askAuto')) : null, h('div', { class: 'row' }, yes, no)));
-    yes.focus();
+    askServe(ask, line, send(true), () => box.input.focus());
   });
   box.input.disabled = locked;
   const now = h('p', { class: 'quiet' });

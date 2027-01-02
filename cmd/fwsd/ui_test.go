@@ -224,8 +224,26 @@ func TestScreenSwitchesPeersAndServe(t *testing.T) {
 	if state["language"] != "ja" || state["changed"] != true || peerOf(t, state, target)["selected"] != false {
 		t.Fatal(state)
 	}
-	s.ok("POST", "/api/settings/reset", nil)
+	s.ok("POST", "/api/settings/reset", map[string]any{"confirm": false}) // 提供しない設定なら、確認は要らない
 	until(t, "設定ファイルの状態に戻した後の接続", connected)
+	d.stop()
+	d.wait(t)
+}
+
+// 止めていた提供が、変更の取り消しで、確認なしに始まらない。
+func TestResetAsksBeforeServing(t *testing.T) {
+	listen := freeAddress(t)
+	d := startWith(t, t.TempDir(), func(*daemon) string { return fmt.Sprintf("serve: true\nui: {listen: %q}\n", listen) })
+	s, _ := openScreen(t, d)
+	s.ok("POST", "/api/settings/reset", map[string]any{"confirm": false}) // 提供したままなら、確認は要らない
+	s.ok("PUT", "/api/serve", map[string]any{"serve": false})
+	s.fails("POST", "/api/settings/reset", map[string]any{"confirm": false}, 409, "confirm_serve")
+	if state := s.ok("GET", "/api/state", nil); state["serve"] != false || state["changed"] != true {
+		t.Fatal("確認の前に変わった", state)
+	}
+	if state := s.ok("POST", "/api/settings/reset", map[string]any{"confirm": true}); state["serve"] != true || state["changed"] != false {
+		t.Fatal(state)
+	}
 	d.stop()
 	d.wait(t)
 }

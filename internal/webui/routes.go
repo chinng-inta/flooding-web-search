@@ -103,7 +103,7 @@ func (s *Server) state(ctx context.Context) map[string]any {
 	out := map[string]any{
 		"peer_id": s.Node.PeerID, "version": version.String(), "source": version.Source(), "public": s.Settings.Locked(),
 		"language": language, "connections": s.Node.Connections(), "peers": s.peers(v), "changed": len(v.RemovedPeers)+len(v.AddedPeers) > 0 || v.Serve != nil,
-		"serve": s.Node.Serving(), "auto_ingest": v.Crawler.Scheduled && v.Crawler.AutoIngest, "max_peers": s.Settings.Base().Limits.OutboundConnections,
+		"serve": s.Node.Serving(), "auto_ingest": v.Crawler.AutoIngest, "max_peers": s.Settings.Base().Limits.OutboundConnections,
 	}
 	if s.Node.Index != nil {
 		if stats, e := s.Node.Index.Stats(ctx); e == nil {
@@ -113,12 +113,17 @@ func (s *Server) state(ctx context.Context) map[string]any {
 	return out
 }
 
+// errConfirmServeは、提供を始める前に、利用者の確認が要ることを表す。
+var errConfirmServe = errors.New("提供を始める確認が要ります")
+
 // updateは設定を変えて保存する。公開ピアでは、表示言語のほかは変えられない。
 func (s *Server) update(w http.ResponseWriter, r *http.Request, change func(*settings.Settings) error, applied func(settings.Settings)) bool {
 	if _, e := s.Settings.Update(change, applied); e != nil {
 		var p *settings.Problem
 		var save *settings.SaveError
 		switch {
+		case errors.Is(e, errConfirmServe):
+			fail(w, http.StatusConflict, "confirm_serve", nil)
 		case errors.As(e, &p):
 			fail(w, http.StatusBadRequest, p.Code, e)
 		case errors.As(e, &save):
@@ -232,8 +237,19 @@ func (s *Server) routes(mux *http.ServeMux) {
 		reply(w, map[string]any{"ok": got.State == transport.DialConnected, "reason": got.Reason, "remote_version": got.RemoteVersion})
 	})
 	edit("POST /api/settings/reset", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Confirm bool `json:"confirm"`
+		}
+		if !read(w, r, &body) {
+			return
+		}
 		ok := s.update(w, r, func(v *settings.Settings) error {
+			before := s.Settings.Serving(*v)
 			v.RemovedPeers, v.AddedPeers, v.Serve = nil, nil, nil
+			// 止めている間に加えたページまで、気付かないうちに提供しない。
+			if !before && s.Settings.Serving(*v) && !body.Confirm {
+				return errConfirmServe
+			}
 			return nil
 		}, func(v settings.Settings) { s.applyPeers(v); s.applyServe(v) })
 		if ok {
@@ -248,11 +264,14 @@ func (s *Server) routes(mux *http.ServeMux) {
 		if !read(w, r, &body) {
 			return
 		}
-		if body.Serve && !body.Confirm {
-			fail(w, http.StatusConflict, "confirm_serve", nil)
-			return
-		}
-		if s.update(w, r, func(v *settings.Settings) error { v.Serve = &body.Serve; return nil }, s.applyServe) {
+		ok := s.update(w, r, func(v *settings.Settings) error {
+			if body.Serve && !body.Confirm {
+				return errConfirmServe
+			}
+			v.Serve = &body.Serve
+			return nil
+		}, s.applyServe)
+		if ok {
 			reply(w, s.state(r.Context()))
 		}
 	})

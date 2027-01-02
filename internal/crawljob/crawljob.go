@@ -31,6 +31,7 @@ import (
 	"github.com/chinng-inta/flooding-web-search/internal/config"
 	"github.com/chinng-inta/flooding-web-search/internal/record"
 	"github.com/chinng-inta/flooding-web-search/internal/settings"
+	"github.com/chinng-inta/flooding-web-search/internal/urlnorm"
 )
 
 var (
@@ -306,13 +307,8 @@ func (r *Runner) Start(ctx context.Context, scheduled bool) error {
 			run.Excluded = excluded
 			if s.AutoIngest && len(kept) > 0 {
 				var more int
-				run.Ingested, more, e = r.Ingest(context.WithoutCancel(ctx), kept)
+				run.Ingested, more, e = r.ingestNow(context.WithoutCancel(ctx), kept)
 				run.Excluded += more
-				if e != nil {
-					e = errors.Join(e, r.addPending(kept)) // 入れられなかった分は、確認待ちに残す
-				} else {
-					e = r.addPending(nil)
-				}
 			} else {
 				e = r.addPending(kept)
 			}
@@ -517,32 +513,62 @@ func readRecords(path string) ([]record.Record, error) {
 	}
 }
 
+// keyは、索引と同じ基準で、同じページかどうかを見分ける。
 func key(v record.Record) string {
+	u := v.URL
 	if v.CanonicalURL != "" {
-		return v.CanonicalURL
+		u = v.CanonicalURL
 	}
-	return v.URL
+	if normalized, e := urlnorm.Normalize(u); e == nil {
+		return normalized
+	}
+	return u
+}
+
+// withoutは、pagesと同じページを除く。
+func without(recs, pages []record.Record) []record.Record {
+	drop := map[string]bool{}
+	for _, v := range pages {
+		drop[key(v)] = true
+	}
+	return slices.DeleteFunc(recs, func(v record.Record) bool { return drop[key(v)] })
 }
 
 // addPendingは確認待ちに加えてから、巡回の書き出しを消す。同じページは新しいほうを残す。
 func (r *Runner) addPending(recs []record.Record) error {
 	r.files.Lock()
 	defer r.files.Unlock()
+	_, e := r.merge(recs)
+	return e
+}
+
+// mergeはr.filesを持つときに呼ぶ。同じページを除いた、前からの確認待ちを返す。
+func (r *Runner) merge(recs []record.Record) (rest []record.Record, e error) {
 	if len(recs) > 0 {
-		old, e := readRecords(r.file("pending.jsonl"))
-		if e != nil {
-			return e
+		if rest, e = readRecords(r.file("pending.jsonl")); e != nil {
+			return nil, e
 		}
-		fresh := map[string]bool{}
-		for _, v := range recs {
-			fresh[key(v)] = true
-		}
-		old = slices.DeleteFunc(old, func(v record.Record) bool { return fresh[key(v)] })
-		if e := r.writePending(append(old, recs...)); e != nil {
-			return e
+		rest = without(rest, recs)
+		if e = r.writePending(append(slices.Clone(rest), recs...)); e != nil {
+			return nil, e
 		}
 	}
-	return r.clearOutput()
+	return rest, r.clearOutput()
+}
+
+// ingestNowは、確認を待たずに索引へ入れる。同じページの古い確認待ちは、後から承認して索引を巻き戻せないよう外す。
+// 途中で失敗したり止まったりしても、確認待ちには新しいほうが残る。
+func (r *Runner) ingestNow(ctx context.Context, recs []record.Record) (added, excluded int, err error) {
+	r.files.Lock()
+	defer r.files.Unlock()
+	rest, e := r.merge(recs)
+	if e != nil {
+		return 0, 0, e
+	}
+	if added, excluded, e = r.Ingest(ctx, recs); e != nil {
+		return 0, 0, e
+	}
+	return added, excluded, r.writePending(rest)
 }
 
 func (r *Runner) clearOutput() error {
