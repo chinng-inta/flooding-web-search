@@ -32,7 +32,12 @@ func TestProtectCommands(t *testing.T) {
 	}
 	do("add", "-word", "社外秘")
 	do("add", "-word", "山田太郎", "-replace", "人名")
-	do("allow", "-kind", "phone")
+	// 変更の結果に、登録した語を出さない。
+	for _, args := range [][]string{{"allow", "-kind", "phone"}, {"deny", "-kind", "phone"}, {"found", "-set", "stop"}, {"found", "-set", "remove"}, {"add", "-word", "別の語"}, {"remove", "-word", "別の語"}, {"allow", "-kind", "phone"}} {
+		if out := do(args...); strings.Contains(out, "山田") || strings.Contains(out, "社外秘") || !strings.Contains(out, "saved") {
+			t.Fatal(args, out)
+		}
+	}
 	if out := do("check", "-q", "山田太郎 090-1234-5678"); !strings.Contains(out, `"人名 090-1234-5678"`) {
 		t.Fatal(out)
 	}

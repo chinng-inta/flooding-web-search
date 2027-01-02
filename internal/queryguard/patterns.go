@@ -78,7 +78,8 @@ var (
 	phonePattern = regexp.MustCompile(`(?:^|[^0-9.])(0[0-9]{1,4}[- ()]{1,2}[0-9]{1,4}[- ()]{1,2}[0-9]{3,4}|0[0-9]{9,10}|\+[1-9][0-9 ()-]{8,18}[0-9])(?:$|[^0-9])`)
 	digitRun     = regexp.MustCompile(`[0-9]+(?:[ -][0-9]+)*`)
 	tokenPattern = regexp.MustCompile(`(?:^|[^a-z0-9])(?:sk-[a-z0-9_-]{20,}|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|glpat-[a-z0-9_-]{16,}|a[ks]ia[0-9a-z]{16}|aiza[0-9a-z_-]{30,}|xox[abprs]-[a-z0-9-]{10,}|eyj[a-z0-9_-]{8,}\.eyj[a-z0-9_-]{8,}|jev_[a-z0-9]{20,})|-----begin [a-z ]*private key`)
-	assigned     = regexp.MustCompile(`(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|token|ぱすわあど|ぱすわーど|暗証番号)["']?\s*[=:]\s*["']?[^\s"']{4,}`)
+	// 空白を含む合言葉もあるので、4文字は続いていなくてもよい。
+	assigned     = regexp.MustCompile(`(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|token|ぱすわあど|ぱすわーど|暗証番号)["']?\s*[=:]\s*["']?[^\s"'](?:[\s"']*[^\s"']){3}`)
 	urlUser      = regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^\s/@:]*:[^\s/@]+@`)
 	urlSecret    = regexp.MustCompile(`[?&](?:sig|signature|code|auth|session|sessionid)=[^\s&]{8,}`)
 	address      = regexp.MustCompile(`[0-9]{1,3}(?:\.[0-9]{1,3}){3}`)

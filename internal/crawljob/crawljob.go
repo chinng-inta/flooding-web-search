@@ -88,6 +88,7 @@ type Runner struct {
 	Filter   Filter
 
 	// muとfilesは、同時に持たない。どちらかを持つ間に、もう一方を待つと、互いに待ち続けることがある。
+	begin   sync.Mutex // 巡回の開始を1つずつにする。ほかの2つより先に取る
 	mu      sync.Mutex // 以下を守る
 	state   saved
 	running *running
@@ -114,6 +115,12 @@ func (r *Runner) Open() error {
 		}
 		*dir = abs
 	}
+	// 記録がないときや壊れているときも、集めた分は確認待ちに移す。
+	// 移せなくても検索は止めない。次の巡回を始める前に、もう一度移す。
+	kept, excluded, lost := r.reclaim()
+	if lost != nil {
+		slog.Warn("前の巡回で集めた分を確認待ちに移せない", "error", lost, "peer_id", "", "query_id", "", "hops_remaining", 0)
+	}
 	raw, e := os.ReadFile(r.file("state.json"))
 	if errors.Is(e, fs.ErrNotExist) {
 		return nil
@@ -129,13 +136,9 @@ func (r *Runner) Open() error {
 	}
 	if l := r.state.Last; l != nil && l.Result == "" {
 		l.Result, l.Finished = ResultInterrupted, time.Now().UTC()
-		kept, excluded, e := r.absorb()
-		if e != nil {
-			return e
-		}
-		l.Records, l.Excluded = len(kept)+excluded, excluded
-		if e := r.addPending(kept); e != nil {
-			return e
+		l.Records, l.Excluded = kept+excluded, excluded
+		if lost != nil {
+			l.Error = clip(lost.Error())
 		}
 		return r.persist()
 	}
@@ -272,11 +275,17 @@ func (r *Runner) Start(ctx context.Context, scheduled bool) error {
 	if e != nil {
 		return e
 	}
+	r.begin.Lock()
+	defer r.begin.Unlock()
 	r.mu.Lock()
 	busy := r.running != nil
 	r.mu.Unlock()
 	if busy {
 		return ErrRunning
+	}
+	// 前の巡回の書き出しが残っていれば、確認待ちに移す。残したまま始めると、上書きで消えるか、今回の分に混ざって確認なしで入る。
+	if _, _, e := r.reclaim(); e != nil {
+		return fmt.Errorf("前の巡回で集めた分を確認待ちに移せないため、始めません: %w", e)
 	}
 	if !s.AutoIngest {
 		pending, e := r.Pending()
@@ -489,6 +498,18 @@ func (t *tail) Write(p []byte) (int, error) {
 		t.b = append(t.b[:0], t.b[extra:]...)
 	}
 	return len(p), nil
+}
+
+// reclaimは、前の巡回が残した書き出しを確認待ちに移し、移した件数と除外した件数を返す。巡回が動いていないときに呼ぶ。
+func (r *Runner) reclaim() (kept, excluded int, err error) {
+	if _, e := os.Stat(r.file("output.jsonl")); errors.Is(e, fs.ErrNotExist) {
+		return 0, 0, nil
+	}
+	recs, excluded, e := r.absorb()
+	if e != nil {
+		return 0, 0, e
+	}
+	return len(recs), excluded, r.addPending(recs)
 }
 
 // absorbは、巡回の書き出しを読み、除外リストに載るものを外す。途中で切れた最後の行は捨てる。

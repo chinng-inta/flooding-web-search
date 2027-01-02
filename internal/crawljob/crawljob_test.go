@@ -226,6 +226,52 @@ func TestSwitchingHandlingDuringRun(t *testing.T) {
 	}
 }
 
+// 確認待ちに移せなかった分は、次の巡回で消えたり、確認なしで索引に入ったりしない。
+func TestLeftoverIsReclaimedBeforeNextRun(t *testing.T) {
+	ctx := context.Background()
+	const old = `{"url":"https://e.test/old","title":"old"}` + "\n"
+	dir := t.TempDir()
+	f := open(t, dir, "ok")
+	pending := f.file("pending.jsonl")
+	if e := os.Mkdir(pending, 0o700); e != nil { // 読み書きできない状態を作る
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(f.file("output.jsonl"), []byte(old), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	f.set.AutoIngest = true
+	if e := f.Start(ctx, false); e == nil {
+		f.Wait()
+		t.Fatal("移せないのに始めた")
+	}
+	f = open(t, dir, "auto") // 起動は止めない
+	if raw, _ := os.ReadFile(f.file("output.jsonl")); string(raw) != old {
+		t.Fatal("移す前に消えた", string(raw))
+	}
+	if e := os.Remove(pending); e != nil {
+		t.Fatal(e)
+	}
+	f.set.AutoIngest = true
+	if e := f.Start(ctx, false); e != nil {
+		t.Fatal(e)
+	}
+	f.Wait()
+	if p, _ := f.Pending(); len(p) != 1 || p[0].Title != "old" || len(f.got) != 1 || f.got[0].Title != "T1" {
+		t.Fatal("前の分が、確認を待っていない", p, f.got)
+	}
+	// 記録がない、壊れている、失敗で終わっている場合も、起動したときに移す。
+	for _, state := range []string{"", "{", `{"last":{"result":"failed"}}`} {
+		dir := t.TempDir()
+		if state != "" {
+			_ = os.WriteFile(filepath.Join(dir, "state.json"), []byte(state), 0o600)
+		}
+		_ = os.WriteFile(filepath.Join(dir, "output.jsonl"), []byte(old), 0o600)
+		if p, _ := open(t, dir, "ok").Pending(); len(p) != 1 {
+			t.Error("移していない", state)
+		}
+	}
+}
+
 // 巡回の途中で一度でも確認ありにしたら、終わる前に自動へ戻しても、その回は確認を待つ。
 func TestBriefReviewDuringRunIsRemembered(t *testing.T) {
 	for _, switched := range []bool{true, false} {

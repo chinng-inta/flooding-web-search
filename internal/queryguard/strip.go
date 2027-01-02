@@ -38,12 +38,30 @@ func numeric(runes []rune) bool {
 	return !slices.ContainsFunc(runes, func(r rune) bool { return !unicode.IsNumber(r) && !strings.ContainsRune("-()+.ー", r) })
 }
 
+// toEndは、見つけたら後ろをすべて取り除く種類かを返す。どこまでが合言葉や名前かを決められないため。
+func toEnd(kind string) bool { return kind == "secret" || kind == "user_path" }
+
 // stripは、書式で見分けたものを、つながった文字ごと取り除く。残りを送ってよい形にできなければfalseを返す。
 func strip(text string, allow []string) (string, bool) {
-	patterns := slices.DeleteFunc(slices.Clone(Patterns), func(p Pattern) bool { return slices.Contains(allow, p.Kind) })
+	// 後ろをすべて取り除く種類を、先に片付ける。ほかの種類を先に取り除くと、合言葉の一部が消えて、残りを見分けられなくなる。
+	var open, closed []Pattern
+	for _, p := range Patterns {
+		if slices.Contains(allow, p.Kind) {
+			continue
+		}
+		if toEnd(p.Kind) {
+			open = append(open, p)
+		} else {
+			closed = append(closed, p)
+		}
+	}
+	first, patterns := true, open
 	for removed := 0; ; removed++ {
 		f := fold(text)
-		if !suspicious(f, patterns) {
+		if first && !suspicious(f, open) {
+			first, patterns = false, closed // この後に新しくできた場合は、呼んだ側の最後の検査で止まる
+		}
+		if !first && !suspicious(f, closed) {
 			return strings.TrimSpace(text), strings.TrimSpace(text) != ""
 		}
 		if removed == config.MaxQueryGuardRemovals {
@@ -83,7 +101,7 @@ func strip(text string, allow []string) (string, bool) {
 		if len(found) == 0 {
 			return "", false // 空白などの区切りだけで見つかるものは、取り除く範囲を決められない
 		}
-		if slices.Contains(found, "secret") || slices.Contains(found, "user_path") {
+		if slices.ContainsFunc(found, toEnd) {
 			end = len(p) // 合言葉や名前は空白を含みうるので、後ろをすべて取り除く
 		}
 		for from > 0 && numeric(f.runes[p[from-1][0]:p[from-1][1]]) {

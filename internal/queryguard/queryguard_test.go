@@ -90,6 +90,14 @@ func TestRemovesPatterns(t *testing.T) {
 		"ｅｒｒｏｒ sk-" + strings.Repeat("aB3", 9):      "ｅｒｒｏｒ",
 		`not found C:\Users\taro tanaka\app.log`:    "not found",
 		"山田太郎 taro@example.com 評判":                  "人名 評判",
+		// 合言葉の中に、ほかの書式が混ざるもの。
+		"login password: alice@example.com my phrase":     "login",
+		"login password: 090-1234-5678 my phrase":         "login",
+		"login password: my alice@example.com phrase":     "login",
+		"login password: my phrase":                       "login",
+		"a@b.example login password: c@d.example my x":    "login",
+		"not found /home/taro@example.com/my x":           "not found",
+		"login token=10.1.1.23 my 4111 1111 1111 1111 ab": "login",
 	} {
 		r, e := g.Apply(in)
 		if e != nil || r.Text != want || !r.Replaced || len(r.Removed) == 0 {

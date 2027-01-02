@@ -130,5 +130,11 @@ func change(c config.Config, path, action, value string, replace *string, f *fla
 		return false, e
 	}
 	res, e = adminDo(c, http.MethodPut, path, "application/json", raw)
-	return e == nil && res.StatusCode == http.StatusConflict, show(res, e)
+	if e != nil || res.StatusCode != http.StatusOK {
+		return e == nil && res.StatusCode == http.StatusConflict, show(res, e)
+	}
+	// 応答には守る語の一覧が入る。端末や自動実行の記録に残さないよう、一覧はlistだけが出す。
+	defer res.Body.Close()
+	_, e = fmt.Println(`{"saved":true}`)
+	return false, e
 }
