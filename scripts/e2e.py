@@ -218,7 +218,7 @@ dictionary_file: /dictionary/ipa.dict
     compose("run","--rm","--no-deps","proxy-origin","fws","keygen","-out","/data/alternate.key")
     (WORK / "proxy-origin.yaml").write_text(origin.replace("/data/identity.key","/data/alternate.key"),encoding="utf-8")
     compose("restart","proxy-origin")
-    wait_for(lambda: "challenge_authentication" in compose("logs","--no-log-prefix","proxy-client").stdout,
+    wait_for(lambda: "peer_id_mismatch" in compose("logs","--no-log-prefix","proxy-client").stdout,
              "固定pinでの実際の拒否が確認できませんでした")
     wait_connected({"proxy-client":1})
     r=search("proxy-client")
