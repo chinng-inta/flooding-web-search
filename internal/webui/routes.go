@@ -5,7 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/chinng-inta/flooding-web-search/internal/config"
@@ -215,6 +217,10 @@ func (s *Server) routes(mux *http.ServeMux) {
 		if !read(w, r, &body) {
 			return
 		}
+		if !portOK(body.URL) {
+			fail(w, http.StatusBadRequest, "peer_invalid", nil)
+			return
+		}
 		body.Off = false
 		ok := s.update(w, r, func(v *settings.Settings) error {
 			for _, p := range s.peers(*v) {
@@ -249,7 +255,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		if !read(w, r, &body) {
 			return
 		}
-		if body.PeerID == "" {
+		if body.PeerID == "" || !portOK(body.URL) {
 			fail(w, http.StatusBadRequest, "peer_invalid", nil)
 			return
 		}
@@ -323,6 +329,16 @@ func (s *Server) routes(mux *http.ServeMux) {
 }
 
 // selectPeersは、選んだ接続先だけにつなぐ差分を作る。
+// portOKは、番号を書いた接続先なら、つなげる範囲かを返す。起動時には調べない。保存済みの誤りで起動できなくなるより、画面から消せる方がよい。
+func portOK(raw string) bool {
+	u, e := url.Parse(raw)
+	if e != nil || u.Port() == "" {
+		return e == nil
+	}
+	n, e := strconv.Atoi(u.Port())
+	return e == nil && n >= 1 && n <= 65535
+}
+
 func (s *Server) selectPeers(v *settings.Settings, selected []string) error {
 	known := s.peers(*v)
 	for _, url := range selected {

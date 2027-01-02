@@ -217,6 +217,11 @@ func TestScreenSwitchesPeersAndServe(t *testing.T) {
 	until(t, "切断", func() bool { return s.ok("GET", "/api/state", nil)["connections"] == float64(0) })
 	s.fails("PUT", "/api/peers", map[string]any{"selected": []string{"wss://unknown.example/ws"}}, 400, "peer_invalid")
 	s.fails("POST", "/api/peers", map[string]any{"url": "https://x.example/ws", "peer_id": "ed25519:x", "auth_mode": "tls_exporter"}, 400, "peer_invalid")
+	for _, port := range []string{"0", "65536"} {
+		for _, path := range []string{"/api/peers", "/api/peers/probe"} {
+			s.fails("POST", path, map[string]any{"url": "wss://x.example:" + port + "/ws", "peer_id": state["peer_id"], "auth_mode": "tls_exporter"}, 400, "peer_invalid")
+		}
+	}
 	official := s.ok("GET", "/api/state", nil)["peers"].([]any)[0].(map[string]any)
 	s.fails("POST", "/api/peers", map[string]any{"url": "wss://copy.example/ws", "peer_id": official["peer_id"], "auth_mode": "tls_exporter"}, 400, "peer_duplicate")
 	s.ok("PUT", "/api/language", map[string]string{"language": "ja"})

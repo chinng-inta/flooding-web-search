@@ -287,14 +287,13 @@ func (r *Runner) Start(ctx context.Context, scheduled bool) error {
 	if _, _, e := r.reclaim(); e != nil {
 		return fmt.Errorf("前の巡回で集めた分を確認待ちに移せないため、始めません: %w", e)
 	}
-	if !s.AutoIngest {
-		pending, e := r.Pending()
-		if e != nil {
-			return e
-		}
-		if len(pending) >= config.MaxPendingRecords {
-			return ErrPendingFull
-		}
+	// 自動で入れる設定でも、途中で止めた分と、索引に書けなかった分が確認待ちに残る。
+	pending, e := r.Pending()
+	if e != nil {
+		return e
+	}
+	if len(pending) >= config.MaxPendingRecords {
+		return ErrPendingFull
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

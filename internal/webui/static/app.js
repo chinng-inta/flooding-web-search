@@ -35,7 +35,11 @@ function closed(code) {
 }
 
 // ---- 接続 ----
-const peerName = (p) => (p.official ? t(`relay.${p.official}`) : new URL(p.url).hostname);
+// 設定ファイルには、ブラウザーが読めない書き方の接続先もありうる。画面ごと止めず、書かれたまま見せる。
+function peerName(p) {
+  if (p.official) return t(`relay.${p.official}`);
+  try { return new URL(p.url).hostname || p.url; } catch { return p.url; }
+}
 
 function peerState(p, chosen) {
   const line = (kind, ...text) => h('span', {}, h('span', { class: `dot ${kind}` }), ...text);
@@ -251,7 +255,7 @@ function languagePanel() {
     await loadLanguage(ui.state.language);
     render();
     return '';
-  }));
+  }).then(() => { pick.value = language(); })); // 変えられなければ、今の言語の表示に戻す
   return h('section', {}, h('h2', {}, t('language.title')), field(t('language.label'), pick, t('language.hint')), line);
 }
 
@@ -259,9 +263,18 @@ function guardPanel() {
   const box = h('section', {}, h('h2', {}, t('guard.title')), h('p', { class: 'quiet' }, t('guard.about')));
   const line = status(), body = h('div', {});
   box.append(body, line);
-  let now;
-  // editは、今の内容に加える変更。開いている間にほかで変わっていたら、新しい内容にもう一度加える。
+  let now, sync = () => {};
+  // 失敗したら、実際の設定を読み直す。返事だけが届かず、保存はできていることもある。
   const save = async (edit) => {
+    const { revision } = now;
+    try { return await put(edit); } catch (e) {
+      try { now = await api('GET', '/api/guard'); } catch { /* 読めなければ、最後に読めた内容のまま */ }
+      if (now.revision !== revision) draw();
+      throw e;
+    }
+  };
+  // editは、今の内容に加える変更。開いている間にほかで変わっていたら、新しい内容にもう一度加える。
+  const put = async (edit) => {
     for (let left = 5; ; left--) {
       const { words, allow, stop, revision } = now;
       try {
@@ -283,8 +296,21 @@ function guardPanel() {
       const entry = { word: word.value, action: action.value, replace: action.value === 'replace' ? to.value : '' };
       busy(add, line, () => save((v) => ({ words: [...v.words, entry] })));
     });
-    const found = h('select', {}, h('option', { value: '' }, t('guard.strip')), h('option', { value: 'stop', selected: now.stop }, t('guard.block')));
-    found.addEventListener('change', () => { const stop = found.value === 'stop'; busy(found, line, () => save(() => ({ stop }))); });
+    const found = h('select', {}, h('option', { value: '' }, t('guard.strip')), h('option', { value: 'stop' }, t('guard.block')));
+    found.addEventListener('change', () => { const stop = found.value === 'stop'; busy(found, line, () => save(() => ({ stop }))).then(() => sync()); });
+    const kinds = now.kinds.map((k) => {
+      const box = check(t(`kind.${k}`), false, () => {
+        const on = box.input.checked;
+        busy(box.input, line, () => save((v) => ({ allow: v.kinds.filter((x) => (x === k ? !on : v.allow.includes(x))) }))).then(() => sync());
+      });
+      return [k, box];
+    });
+    // 保存できなかったときに、選んだだけの内容を見せ続けない。表示は、いつも今の内容に合わせる。
+    sync = () => {
+      found.value = now.stop ? 'stop' : '';
+      for (const [k, box] of kinds) box.input.checked = !now.allow.includes(k);
+    };
+    sync();
     fill(body,
       now.words.length ? h('ul', { class: 'list' }, ...now.words.map((w) => {
         const drop = button(t('guard.remove'), 'plain', () => busy(drop, line, () => save((v) => ({ words: v.words.filter((x) => x.word !== w.word) }))));
@@ -294,12 +320,7 @@ function guardPanel() {
       })) : h('p', {}, t('guard.empty')),
       h('div', { class: 'pair' }, field(t('guard.word'), word), field(t('guard.action'), action)), toField, h('div', { class: 'row' }, add),
       h('h3', {}, t('guard.kinds')), h('p', { class: 'quiet' }, t('guard.kindsAbout')), field(t('guard.action'), found),
-      ...now.kinds.map((k) => {
-        const box = check(t(`kind.${k}`), !now.allow.includes(k), () => busy(box.input, line, async () => {
-          try { return await save((v) => ({ allow: v.kinds.filter((x) => (x === k ? !box.input.checked : v.allow.includes(x))) })); } catch (e) { box.input.checked = !box.input.checked; throw e; }
-        }));
-        return box;
-      }),
+      ...kinds.map(([, box]) => box),
       h('p', { class: 'quiet' }, t('guard.stored')));
   }
   api('GET', '/api/guard').then((v) => { now = v; draw(); }, (e) => failed(line, e));

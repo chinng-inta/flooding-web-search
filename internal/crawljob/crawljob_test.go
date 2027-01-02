@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chinng-inta/flooding-web-search/internal/config"
 	"github.com/chinng-inta/flooding-web-search/internal/record"
 	"github.com/chinng-inta/flooding-web-search/internal/settings"
 )
@@ -302,6 +303,30 @@ func TestStoppedRunWaitsForReview(t *testing.T) {
 			t.Fatal("止めた分を確認なしで入れた", shutdown, p, f.got, last)
 		}
 	}
+}
+
+// 自動で入れる設定でも、索引に書けない間に確認待ちが増え続けないよう、上限で止める。
+func TestPendingLimitAppliesToAutoIngest(t *testing.T) {
+	f := open(t, t.TempDir(), "auto")
+	f.set.AutoIngest = true
+	full := make([]record.Record, config.MaxPendingRecords)
+	for i := range full {
+		full[i] = record.Record{URL: fmt.Sprintf("https://old.test/%d", i), Title: "T"}
+	}
+	if e := f.writePending(full); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.Start(context.Background(), false); !errors.Is(e, ErrPendingFull) {
+		t.Error("上限を超えて始めた", e)
+	}
+	f.Wait()
+	if e := f.writePending(full[1:]); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.Start(context.Background(), false); e != nil {
+		t.Error("上限の手前で始めない", e)
+	}
+	f.Wait()
 }
 
 // 前の巡回の分を確認して入れても、後の巡回の結果は変わらない。
