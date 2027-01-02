@@ -155,3 +155,13 @@ const (
 	MaxQueryGuardWordBytes = 256
 	MaxQueryGuardFileBytes = 1 << 20
 )
+
+// 画面で変える設定と、再起動しない接続の切り替え（ADR-0021）。
+const (
+	MaxSettingsFileBytes = 1 << 20
+	// 新しい接続を待って古い接続を残しておく、最長の時間。
+	PeerSwapTimeout   = 10 * time.Second
+	MaxCrawlSeeds     = 200
+	MaxCrawlWikipedia = 10
+	MaxCrawlPages     = 5000
+)

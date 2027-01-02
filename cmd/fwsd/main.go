@@ -23,8 +23,10 @@ import (
 	idx "github.com/chinng-inta/flooding-web-search/internal/index/bleve"
 	"github.com/chinng-inta/flooding-web-search/internal/mcpserver"
 	"github.com/chinng-inta/flooding-web-search/internal/node"
+	"github.com/chinng-inta/flooding-web-search/internal/peering"
 	"github.com/chinng-inta/flooding-web-search/internal/queryguard"
 	"github.com/chinng-inta/flooding-web-search/internal/record"
+	"github.com/chinng-inta/flooding-web-search/internal/settings"
 	"github.com/chinng-inta/flooding-web-search/internal/transport"
 	"github.com/chinng-inta/flooding-web-search/internal/transport/ws"
 	"github.com/chinng-inta/flooding-web-search/internal/version"
@@ -37,6 +39,10 @@ func run(stop context.Context, path string) error {
 		return e
 	}
 	excluded, e := exclusion.Open(c.Exclusion.ListFile)
+	if e != nil {
+		return e
+	}
+	store, e := settings.Open(c.SettingsPath(), c)
 	if e != nil {
 		return e
 	}
@@ -63,14 +69,14 @@ func run(stop context.Context, path string) error {
 	if e = dictionary.Load(stop, c.DictionaryPath()); e != nil {
 		return e
 	}
-	store, e := idx.Open(c.IndexPath, id.PeerID())
+	index, e := idx.Open(c.IndexPath, id.PeerID())
 	if e != nil {
 		return e
 	}
-	defer store.Close()
+	defer index.Close()
 	recs, skipped := excluded.Filter(recs)
 	if c.SeedFile != "" {
-		seeded, e := store.Seed(context.Background(), recs)
+		seeded, e := index.Seed(context.Background(), recs)
 		if e != nil {
 			return e
 		}
@@ -89,7 +95,7 @@ func run(stop context.Context, path string) error {
 	if e != nil {
 		return e
 	}
-	n := node.New(ctx, c, id, store)
+	n := node.New(ctx, c, id, index)
 	n.Admission = list
 	n.Guard = protected
 	n.UseExclusion(excluded)
@@ -97,6 +103,9 @@ func run(stop context.Context, path string) error {
 	defer n.Close()
 	t := ws.New(id, c)
 	t.Admission = list
+	serving := store.Serving(store.Get())
+	n.SetServe(serving)
+	t.SetServe(serving)
 	defer t.Close()
 	go list.Watch(ctx, config.AdmissionReloadInterval, t.EnforceAdmission)
 	standings := c.StandingPath()
@@ -171,14 +180,12 @@ func run(stop context.Context, path string) error {
 		monitor := &alert.CertificateMonitor{Check: func() (transport.CertificateStatus, bool) { return t.Certificate(true) }, WarnBefore: c.Alerts.CertificateWarnBefore, Send: alert.Webhook(c.Alerts.WebhookURL), PeerID: id.PeerID()}
 		go monitor.Run(ctx, config.CertificateReloadInterval)
 	}
-	for _, p := range c.Peers {
-		go func(p config.Peer) {
-			if err := t.Dial(ctx, p.URL, p.PeerID, n); err != nil && ctx.Err() == nil {
-				slog.Error("接続先停止", "url", p.URL, "peer_id", p.PeerID, "error", err)
-			}
-		}(p)
-	}
-	slog.Info("ノード起動", "version", version.String(), "source", version.Source(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0, "public", c.Public, "serve", c.Serve, "api", c.APIListen)
+	links := peering.New(t, n)
+	links.Set(store.Peers(store.Get()))
+	linksDone := make(chan struct{})
+	go func() { defer close(linksDone); links.Run(ctx) }()
+	defer func() { cancel(); <-linksDone }()
+	slog.Info("ノード起動", "version", version.String(), "source", version.Source(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0, "public", c.Public, "serve", serving, "api", c.APIListen)
 	apiRunning := true
 	select {
 	case <-stop.Done():

@@ -80,7 +80,7 @@ func Handler(n *node.Node, o Options) http.Handler {
 	admin(mux, n, o)
 	mux.Handle("GET /metrics", promhttp.HandlerFor(n.Metrics.Registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
-		jsonResponse(w, 200, map[string]interface{}{"peer_id": n.PeerID, "public": n.Config.Public, "serve": n.Config.Serve, "connections": n.Connections()})
+		jsonResponse(w, 200, map[string]interface{}{"peer_id": n.PeerID, "public": n.Config.Public, "serve": n.Serving(), "connections": n.Connections()})
 	})
 	mux.HandleFunc("GET /v1/search", func(w http.ResponseWriter, r *http.Request) {
 		v := r.URL.Query()

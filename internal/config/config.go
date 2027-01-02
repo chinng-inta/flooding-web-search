@@ -230,6 +230,11 @@ func (c Config) QueryGuardPath() string {
 	return filepath.Join(filepath.Dir(c.KeyPath), "query-guard.json")
 }
 
+// SettingsPathは、画面で変えた設定の保存先。鍵と同じディレクトリに置く。
+func (c Config) SettingsPath() string {
+	return filepath.Join(filepath.Dir(c.KeyPath), "settings.json")
+}
+
 // DictionaryPathは日本語の辞書の保存先。既定では、書き込める場所である索引の隣に置く。
 func (c Config) DictionaryPath() string {
 	if c.DictionaryFile != "" {

@@ -27,7 +27,9 @@ func TestProtectCommands(t *testing.T) {
 	cfg := filepath.Join(dir, "config.yaml")
 	os.WriteFile(cfg, []byte("api_listen: "+strings.TrimPrefix(s.URL, "http://")+"\nkey_path: "+filepath.Join(dir, "identity.key")+"\nindex_path: "+filepath.Join(dir, "index")+"\n"), 0600)
 	os.WriteFile(filepath.Join(dir, "admin.token"), []byte("secret\n"), 0600)
-	do := func(args ...string) string { return stdout(t, append([]string{"protect", args[0], "-config", cfg}, args[1:]...)...) }
+	do := func(args ...string) string {
+		return stdout(t, append([]string{"protect", args[0], "-config", cfg}, args[1:]...)...)
+	}
 	do("add", "-word", "社外秘")
 	do("add", "-word", "山田太郎", "-replace", "人名")
 	do("allow", "-kind", "phone")

@@ -49,6 +49,9 @@ func Load(path string) (Config, error) {
 	return c, c.prepare()
 }
 
+// Checkは、ファイルから読んだときと同じように内容を確かめ、省いた値を補う。
+func (c *Config) Check() error { return c.prepare() }
+
 func (c *Config) prepare() error {
 	if !agentToken.MatchString(c.Agent) || strings.ContainsFunc(c.Agent, func(r rune) bool { return r < ' ' || r > '~' }) {
 		return fmt.Errorf(`agentは英字で始まるASCII文字で、名前と連絡先を書いてください。例: "my-crawler/1.0 (+https://www.example.net/bot)"`)

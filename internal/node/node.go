@@ -21,6 +21,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -66,7 +67,20 @@ type Node struct {
 	excluded  *prometheus.CounterVec
 	// Guardは、自分の検索語を送る前に調べる（ADR-0020）。起動前にだけ設定する。nilなら何もしない。
 	Guard QueryGuard
+	// serveは、設定ファイルの値を画面から変えたときの値。
+	serve atomic.Pointer[bool]
 }
+
+// Servingは、自分の索引を他のピアの検索に使わせているかを返す。
+func (n *Node) Serving() bool {
+	if v := n.serve.Load(); v != nil {
+		return *v
+	}
+	return n.Config.Serve
+}
+
+// SetServeは、再起動せずに提供を始めるか止める。相手に示す役割は、つなぎ直すまで変わらない。
+func (n *Node) SetServe(serve bool) { n.serve.Store(&serve) }
 
 // QueryGuardは、検索語を送る前に、止めるか置き換える。
 type QueryGuard interface {
@@ -493,7 +507,7 @@ func (n *Node) targets(j *job) map[string]child {
 	return out
 }
 func (n *Node) local(j *job) {
-	if n.Index == nil || (!j.origin && !n.Config.Serve) {
+	if n.Index == nil || (!j.origin && !n.Serving()) {
 		n.deliver(j, event{local: true})
 		return
 	}
@@ -508,7 +522,8 @@ func (n *Node) local(j *job) {
 		n.deliver(j, event{local: true, err: e})
 		return
 	}
-	if len(hits) == 0 {
+	// 調べている間に提供を止めた場合も、結果を返さない。
+	if len(hits) == 0 || !j.origin && !n.Serving() {
 		n.deliver(j, event{local: true})
 		return
 	}

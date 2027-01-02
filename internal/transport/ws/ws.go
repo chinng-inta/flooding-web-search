@@ -61,7 +61,11 @@ type ipBucket struct {
 	last   time.Time
 }
 
-type policyError struct{ reason string }
+type policyError struct {
+	reason string
+	// remoteは相手が示した通信仕様の版。版が違うときだけ設定する。
+	remote string
+}
 
 func (e *policyError) Error() string { return e.reason }
 func New(id *identity.Identity, c config.Config) *Transport {
@@ -76,7 +80,7 @@ func read(ctx context.Context, c *websocket.Conn) (protocol.Message, error) {
 	}
 	m.WireBytes = len(b)
 	if kind != websocket.MessageText {
-		return m, &policyError{"text_frame_required"}
+		return m, &policyError{reason: "text_frame_required"}
 	}
 	e = json.Unmarshal(b, &m)
 	m.WireBytes = len(b)
@@ -101,28 +105,35 @@ func binding(state *tls.ConnectionState) (string, error) {
 	}
 	return base64.StdEncoding.EncodeToString(b), nil
 }
+
+// modeOfは、署名を結び付けた接続の種類から、相手と合わせる認証の方式を返す。
+func modeOf(channel string) string {
+	switch channel {
+	case "plaintext-development":
+		return config.AuthDevelopment
+	case "trusted-proxy-v1":
+		return config.AuthProxy
+	}
+	return config.AuthTLS
+}
 func (t *Transport) handshake(ctx context.Context, c *websocket.Conn, server bool, pinned, channel string) (transport.Info, error) {
 	c.SetReadLimit(t.Config.Limits.FrameBytes)
 	ctx, cancel := context.WithTimeout(ctx, config.HandshakeTimeout)
 	defer cancel()
-	mode := config.AuthTLS
-	if channel == "plaintext-development" {
-		mode = config.AuthDevelopment
-	}
-	if channel == "trusted-proxy-v1" {
-		mode = config.AuthProxy
-	}
+	mode := modeOf(channel)
 	if !server && mode == config.AuthProxy && pinned == "" {
-		return transport.Info{}, &policyError{"peer_pin_required"}
+		return transport.Info{}, &policyError{reason: "peer_pin_required"}
 	}
-	bad := func(reason string) (transport.Info, error) { return transport.Info{}, &policyError{reason} }
+	bad := func(reason string) (transport.Info, error) { return transport.Info{}, &policyError{reason: reason} }
 	var peer protocol.Message
+	// 途中でserveが変わっても、1回の手順の中では同じ役割を示す。
+	role := t.role()
 	if server {
 		nonce, e := identity.Nonce()
 		if e != nil {
 			return transport.Info{}, e
 		}
-		challenge := protocol.Message{Type: "challenge", ProtocolVersion: protocol.Version, AuthMode: mode, PeerID: t.ID.PeerID(), Role: t.Role, Features: t.Features, Nonce: nonce}
+		challenge := protocol.Message{Type: "challenge", ProtocolVersion: protocol.Version, AuthMode: mode, PeerID: t.ID.PeerID(), Role: role, Features: t.Features, Nonce: nonce}
 		challenge.Sig = t.ID.SignHandshake(challenge.Type, challenge.ProtocolVersion, nonce, "", "", challenge.Role, challenge.Features, channel)
 		if e = write(ctx, c, challenge); e != nil {
 			return transport.Info{}, e
@@ -137,30 +148,21 @@ func (t *Transport) handshake(ctx context.Context, c *websocket.Conn, server boo
 		if peer.AuthMode != mode || peer.Type != "hello" || peer.Nonce != nonce || !identity.ValidNonce(peer.ClientNonce) || !protocol.Compatible(peer.ProtocolVersion) || peer.Audience != t.ID.PeerID() || peer.Role.Crawl || !protocol.ValidFeatures(peer.Features) || !identity.VerifyHandshake(peer.PeerID, peer.Type, peer.ProtocolVersion, nonce, peer.ClientNonce, peer.Audience, peer.Role, peer.Features, channel, peer.Sig) {
 			return bad("hello_authentication")
 		}
-		ack := protocol.Message{Type: "hello_ack", ProtocolVersion: protocol.Version, AuthMode: mode, PeerID: t.ID.PeerID(), Role: t.Role, Features: t.Features, Nonce: nonce, ClientNonce: peer.ClientNonce, Audience: peer.PeerID}
+		ack := protocol.Message{Type: "hello_ack", ProtocolVersion: protocol.Version, AuthMode: mode, PeerID: t.ID.PeerID(), Role: role, Features: t.Features, Nonce: nonce, ClientNonce: peer.ClientNonce, Audience: peer.PeerID}
 		ack.Sig = t.ID.SignHandshake(ack.Type, ack.ProtocolVersion, nonce, ack.ClientNonce, ack.Audience, ack.Role, ack.Features, channel)
 		if e = write(ctx, c, ack); e != nil {
 			return transport.Info{}, e
 		}
 	} else {
-		challenge, e := read(ctx, c)
+		challenge, e := t.verifyChallenge(ctx, c, pinned, channel)
 		if e != nil {
 			return transport.Info{}, e
-		}
-		if challenge.Type != "challenge" || !protocol.Compatible(challenge.ProtocolVersion) {
-			return bad("protocol_version")
-		}
-		if challenge.AuthMode != mode {
-			return bad("auth_mode")
-		}
-		if !identity.ValidNonce(challenge.Nonce) || !challenge.Role.Public || challenge.Role.Crawl || !protocol.ValidFeatures(challenge.Features) || (pinned != "" && pinned != challenge.PeerID) || !identity.VerifyHandshake(challenge.PeerID, challenge.Type, challenge.ProtocolVersion, challenge.Nonce, "", "", challenge.Role, challenge.Features, channel, challenge.Sig) {
-			return bad("challenge_authentication")
 		}
 		clientNonce, e := identity.Nonce()
 		if e != nil {
 			return transport.Info{}, e
 		}
-		hello := protocol.Message{Type: "hello", ProtocolVersion: protocol.Version, AuthMode: mode, PeerID: t.ID.PeerID(), Role: t.Role, Features: t.Features, Nonce: challenge.Nonce, ClientNonce: clientNonce, Audience: challenge.PeerID}
+		hello := protocol.Message{Type: "hello", ProtocolVersion: protocol.Version, AuthMode: mode, PeerID: t.ID.PeerID(), Role: role, Features: t.Features, Nonce: challenge.Nonce, ClientNonce: clientNonce, Audience: challenge.PeerID}
 		hello.Sig = t.ID.SignHandshake(hello.Type, hello.ProtocolVersion, hello.Nonce, clientNonce, hello.Audience, hello.Role, hello.Features, channel)
 		if e = write(ctx, c, hello); e != nil {
 			return transport.Info{}, e
@@ -180,6 +182,47 @@ func (t *Transport) handshake(ctx context.Context, c *websocket.Conn, server boo
 		return bad("self_connection")
 	}
 	return transport.Info{PeerID: peer.PeerID, Role: peer.Role, Features: protocol.CommonFeatures(t.Features, peer.Features), Outbound: !server}, nil
+}
+
+// roleは、今の設定で相手に示す役割を返す。
+func (t *Transport) role() protocol.Role {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.Role
+}
+
+// SetServeは、次の接続から示す役割を変える。つながっている相手には伝わらない。
+func (t *Transport) SetServe(serve bool) {
+	t.mu.Lock()
+	t.Role.Serve = serve
+	t.mu.Unlock()
+}
+
+// verifyChallengeは、つないだ先が名乗る鍵・版・役割と署名を確かめる。自分の情報はまだ何も送らない。
+func (t *Transport) verifyChallenge(ctx context.Context, c *websocket.Conn, pinned, channel string) (protocol.Message, error) {
+	challenge, e := read(ctx, c)
+	if e != nil {
+		return protocol.Message{}, e
+	}
+	bad := func(reason string) (protocol.Message, error) {
+		return protocol.Message{}, &policyError{reason: reason}
+	}
+	if challenge.Type != "challenge" {
+		return bad("protocol_version")
+	}
+	if !protocol.Compatible(challenge.ProtocolVersion) {
+		return protocol.Message{}, &policyError{reason: "protocol_version", remote: challenge.ProtocolVersion}
+	}
+	if challenge.AuthMode != modeOf(channel) {
+		return bad("auth_mode")
+	}
+	if pinned != "" && pinned != challenge.PeerID {
+		return bad("peer_id_mismatch")
+	}
+	if !identity.ValidNonce(challenge.Nonce) || !challenge.Role.Public || challenge.Role.Crawl || !protocol.ValidFeatures(challenge.Features) || !identity.VerifyHandshake(challenge.PeerID, challenge.Type, challenge.ProtocolVersion, challenge.Nonce, "", "", challenge.Role, challenge.Features, channel, challenge.Sig) {
+		return bad("challenge_authentication")
+	}
+	return challenge, nil
 }
 func (t *Transport) trusted(info transport.Info) bool {
 	if !info.Role.Public || info.Outbound {
@@ -351,14 +394,6 @@ func (t *Transport) requestIP(r *http.Request) (string, error) {
 	}
 	return client.String(), nil
 }
-func (t *Transport) dialMode(endpoint string) string {
-	for _, p := range t.Config.Peers {
-		if p.URL == endpoint && p.AuthMode != "" {
-			return p.AuthMode
-		}
-	}
-	return config.AuthTLS
-}
 func (t *Transport) waitExisting(ctx context.Context, pinned string) error {
 	if pinned == "" {
 		return nil
@@ -400,7 +435,7 @@ var errDuplicateConnection = errors.New("duplicate_connection")
 
 func (t *Transport) session(ctx context.Context, socket *websocket.Conn, info transport.Info, h transport.Handler, options ...sessionOptions) error {
 	if !t.trusted(info) {
-		return &policyError{"untrusted_public_peer"}
+		return &policyError{reason: "untrusted_public_peer"}
 	}
 	c := newConn(ctx, fmt.Sprint(t.counter.Add(1)), socket, info, t.Config.Limits)
 	c.observe = func(event transport.FrameEvent) { transport.Observe(h, event) }
@@ -419,7 +454,7 @@ func (t *Transport) session(ctx context.Context, socket *websocket.Conn, info tr
 	// 登録と同じロック内で判定し、EnforceAdmissionの確認から漏れる接続を作らない。
 	if !t.Admission.Admits(info.PeerID, info.Outbound) {
 		t.mu.Unlock()
-		return &policyError{"not_admitted"}
+		return &policyError{reason: "not_admitted"}
 	}
 	// 双方向Dialの競合は小さいpeer_idが開始した接続に収束させる。
 	old := t.peers[info.PeerID]
@@ -439,6 +474,11 @@ func (t *Transport) session(ctx context.Context, socket *websocket.Conn, info tr
 		old.Close()
 	}
 	h.OnConnect(c)
+	for _, option := range options {
+		if option.opened != nil {
+			option.opened()
+		}
+	}
 	writerDone := make(chan struct{})
 	go func() { defer close(writerDone); c.writer() }()
 	pingDone := make(chan struct{})
@@ -496,12 +536,12 @@ func (t *Transport) session(ctx context.Context, socket *websocket.Conn, info tr
 		c.report("receive", "read", m, "ok", m.WireBytes, nil)
 		if !c.guard.allow(m.WireBytes, time.Now()) {
 			c.report("receive", "dropped", m, "frame_rate_limit", m.WireBytes, nil)
-			end = &policyError{"frame_rate_limit"}
+			end = &policyError{reason: "frame_rate_limit"}
 			return end
 		}
 		if m.Type != "query" && m.Type != "result" && m.Type != "done" && m.Type != "dup" {
 			c.report("receive", "dropped", m, "message_type", m.WireBytes, nil)
-			end = &policyError{"message_type"}
+			end = &policyError{reason: "message_type"}
 			return end
 		}
 		if end = c.policy(); end != nil {
@@ -522,6 +562,8 @@ func (t *Transport) session(ctx context.Context, socket *websocket.Conn, info tr
 type sessionOptions struct {
 	retire     func()
 	forceClose func()
+	// openedは、相手を使える状態にしたときに1回呼ぶ。
+	opened func()
 }
 
 // websocket.AcceptのHijack先を保持し、Closeの待機中もTCPを閉じられるようにする。
@@ -617,7 +659,7 @@ func (t *Transport) handler(ctx context.Context, h transport.Handler) http.Handl
 		info.Address, info.AddressRange = ip, addressRange
 		if e == nil {
 			if !t.admit(info, ip) {
-				e = &policyError{"untrusted_connection_limit"}
+				e = &policyError{reason: "untrusted_connection_limit"}
 			} else {
 				releaseAdmission := sync.OnceFunc(func() { t.unadmit(info, ip) })
 				defer releaseAdmission()
@@ -680,25 +722,78 @@ func (t *Transport) Listen(ctx context.Context, addr string, h transport.Handler
 // Listeningは受信接続を待ち受けているかを返す。
 func (t *Transport) Listening() bool { return t.listening.Load() }
 func (t *Transport) Dial(ctx context.Context, endpoint, pinned string, h transport.Handler) error {
-	parsed, e := url.Parse(endpoint)
-	if e != nil || parsed.Hostname() == "" || parsed.User != nil || (parsed.Scheme != "wss" && parsed.Scheme != "ws") {
-		return &policyError{"invalid_peer_url"}
-	}
-	if parsed.Scheme == "ws" && !t.Config.AllowInsecureWS {
-		return &policyError{"tls_required"}
-	}
-	if pinned != "" {
-		if _, e = identity.ParsePeerID(pinned); e != nil {
-			return e
+	p := config.Peer{URL: endpoint, PeerID: pinned}
+	for _, known := range t.Config.Peers {
+		if known.URL == endpoint && known.AuthMode != "" {
+			p.AuthMode = known.AuthMode
+			break
 		}
 	}
-	mode := t.dialMode(endpoint)
-	if parsed.Scheme == "ws" && t.explicitTLS(endpoint) {
-		return &policyError{"tls_required"}
+	return t.DialPeer(ctx, p, h, nil)
+}
+
+// endpointは接続先の書き方を確かめ、URLと認証の方式を返す。
+func (t *Transport) endpoint(p config.Peer) (*url.URL, string, error) {
+	parsed, e := url.Parse(p.URL)
+	if e != nil || parsed.Hostname() == "" || parsed.User != nil || (parsed.Scheme != "wss" && parsed.Scheme != "ws") {
+		return nil, "", &policyError{reason: "invalid_peer_url"}
 	}
-	if mode == config.AuthProxy && (parsed.Scheme != "wss" || pinned == "") {
-		return &policyError{"proxy_wss_and_pin_required"}
+	if parsed.Scheme == "ws" && (!t.Config.AllowInsecureWS || p.AuthMode == config.AuthTLS) {
+		return nil, "", &policyError{reason: "tls_required"}
 	}
+	if p.PeerID != "" {
+		if _, e = identity.ParsePeerID(p.PeerID); e != nil {
+			return nil, "", e
+		}
+	}
+	mode := p.AuthMode
+	if mode == "" {
+		mode = config.AuthTLS
+	}
+	if mode == config.AuthProxy && (parsed.Scheme != "wss" || p.PeerID == "") {
+		return nil, "", &policyError{reason: "proxy_wss_and_pin_required"}
+	}
+	return parsed, mode, nil
+}
+
+// connectは接続し、署名を接続に結び付ける値まで用意する。
+func (t *Transport) connect(ctx context.Context, endpoint, mode string) (*websocket.Conn, string, error) {
+	attempt, cancel := context.WithTimeout(ctx, config.HandshakeTimeout)
+	defer cancel()
+	defer context.AfterFunc(t.drain, cancel)()
+	c, resp, e := websocket.Dial(attempt, endpoint, nil)
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	if e != nil {
+		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+			e = &httpError{resp.StatusCode, e}
+		} else {
+			e = fmt.Errorf("%w: %w", errUnreachable, e)
+		}
+		return nil, "", e
+	}
+	if mode == config.AuthProxy {
+		return c, "trusted-proxy-v1", nil
+	}
+	channel, e := binding(resp.TLS)
+	if e != nil {
+		_ = c.CloseNow()
+		return nil, "", e
+	}
+	return c, channel, nil
+}
+
+// DialPeerは、ctxが終わるまで1つの接続先につなぎ続ける。状態が変わるたびにreportを呼ぶ。
+func (t *Transport) DialPeer(ctx context.Context, p config.Peer, h transport.Handler, report func(transport.DialStatus)) error {
+	if report == nil {
+		report = func(transport.DialStatus) {}
+	}
+	parsed, mode, e := t.endpoint(p)
+	if e != nil {
+		return e
+	}
+	pinned := p.PeerID
 	backoff := t.Config.Limits.ReconnectMin
 	knownPeer := pinned
 	for ctx.Err() == nil && t.drain.Err() == nil {
@@ -711,31 +806,17 @@ func (t *Transport) Dial(ctx context.Context, endpoint, pinned string, h transpo
 		var attemptErr error
 		started := time.Now()
 		if t.reserve("") {
-			attempt, cancel := context.WithTimeout(ctx, config.HandshakeTimeout)
-			stop := context.AfterFunc(t.drain, cancel)
-			c, resp, e := websocket.Dial(attempt, endpoint, nil)
-			stop()
-			cancel()
+			c, channel, e := t.connect(ctx, p.URL, mode)
 			if e == nil {
-				channel, bindErr := binding(resp.TLS)
-				if mode == config.AuthProxy {
-					channel = "trusted-proxy-v1"
-					bindErr = nil
-				}
-				if bindErr != nil {
-					e = bindErr
-				} else {
-					var info transport.Info
-					info, e = t.handshake(ctx, c, false, pinned, channel)
-					if e == nil {
-						knownPeer = info.PeerID
-						e = t.session(ctx, c, info, h)
-					}
+				var info transport.Info
+				info, e = t.handshake(ctx, c, false, pinned, channel)
+				if e == nil {
+					knownPeer = info.PeerID
+					e = t.session(ctx, c, info, h, sessionOptions{opened: func() {
+						report(transport.DialStatus{State: transport.DialConnected, PeerID: info.PeerID})
+					}})
 				}
 				closeReason(c, e)
-			}
-			if resp != nil && resp.Body != nil {
-				_ = resp.Body.Close()
 			}
 			t.release("")
 			attemptErr = e
@@ -747,7 +828,7 @@ func (t *Transport) Dial(ctx context.Context, endpoint, pinned string, h transpo
 		}
 		var closed websocket.CloseError
 		if errors.As(attemptErr, &closed) && closed.Code == websocket.StatusPolicyViolation {
-			attemptErr = &policyError{closed.Reason}
+			attemptErr = &refusedError{&policyError{reason: closed.Reason}}
 		}
 		var policy *policyError
 		if errors.As(attemptErr, &policy) {
@@ -758,6 +839,9 @@ func (t *Transport) Dial(ctx context.Context, endpoint, pinned string, h transpo
 		}
 		slog.Warn("公開ピアへ再接続", "url", parsed.Redacted(), "error", attemptErr, "peer_id", pinned, "query_id", "", "hops_remaining", 0)
 		delay := retryDelay(backoff)
+		status := classify(attemptErr)
+		status.State, status.Retry = transport.DialRetrying, time.Now().Add(delay)
+		report(status)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -854,12 +938,4 @@ func (t *Transport) EnforceAdmission() {
 		c.reject("not_admitted")
 		go c.evict("not_admitted")
 	}
-}
-func (t *Transport) explicitTLS(endpoint string) bool {
-	for _, p := range t.Config.Peers {
-		if p.URL == endpoint && p.AuthMode == config.AuthTLS {
-			return true
-		}
-	}
-	return false
 }
