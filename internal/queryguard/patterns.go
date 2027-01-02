@@ -39,10 +39,29 @@ func Label(kind string) string {
 var dashes = strings.NewReplacer("‐", "-", "‑", "-", "‒", "-", "–", "-", "—", "-", "―", "-", "−", "-")
 var longDash = regexp.MustCompile(`([0-9])ー([0-9])`)
 
-func detect(f folded, allow []string) []string {
+// normalは、書式を調べるために、数字の区切りをそろえた文を返す。
+func normal(f folded) string {
 	s := dashes.Replace(string(f.runes))
 	// 重なる一致は1回で直らないので、2回行う。
-	s = longDash.ReplaceAllString(longDash.ReplaceAllString(s, "$1-$2"), "$1-$2")
+	return longDash.ReplaceAllString(longDash.ReplaceAllString(s, "$1-$2"), "$1-$2")
+}
+
+// suspiciousは、patternsのどれか1つでも見つかるかを返す。見つかった時点で調べ終えるので、detectより速い。
+// 見つけた書式は先頭へ移す。同じ書式が続く長い文で、ほかの書式を何度も調べないため。
+func suspicious(f folded, patterns []Pattern) bool {
+	s := normal(f)
+	for i, p := range patterns {
+		if p.match(s) {
+			copy(patterns[1:i+1], patterns[:i])
+			patterns[0] = p
+			return true
+		}
+	}
+	return false
+}
+
+func detect(f folded, allow []string) []string {
+	s := normal(f)
 	var out []string
 	for _, p := range Patterns {
 		if !slices.Contains(allow, p.Kind) && p.match(s) {

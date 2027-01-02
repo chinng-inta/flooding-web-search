@@ -40,30 +40,29 @@ func numeric(runes []rune) bool {
 
 // stripは、書式で見分けたものを、つながった文字ごと取り除く。残りを送ってよい形にできなければfalseを返す。
 func strip(text string, allow []string) (string, bool) {
+	patterns := slices.DeleteFunc(slices.Clone(Patterns), func(p Pattern) bool { return slices.Contains(allow, p.Kind) })
 	for removed := 0; ; removed++ {
 		f := fold(text)
-		if len(detect(f, allow)) == 0 {
+		if !suspicious(f, patterns) {
 			return strings.TrimSpace(text), strings.TrimSpace(text) != ""
 		}
 		if removed == config.MaxQueryGuardRemovals {
 			return "", false
 		}
 		p := parts(f)
-		hits := func(from, to int) []string {
-			if from >= to {
-				return nil
-			}
+		part := func(from, to int) folded {
 			a, b := p[from][0], p[to-1][1]
-			return detect(folded{runes: f.runes[a:b], at: f.at[a:b]}, allow)
+			return folded{runes: f.runes[a:b], at: f.at[a:b]}
 		}
+		hits := func(from, to int) bool { return from < to && suspicious(part(from, to), patterns) }
 		// 前から伸ばして初めて見つかる終わりと、そこから縮めて見つからなくなる始まりを探す。
 		// 短い範囲から倍に広げ、長い文を何度も調べないようにする。
 		lo, end := 0, 1
-		for end < len(p) && len(hits(0, end)) == 0 {
+		for end < len(p) && !hits(0, end) {
 			lo, end = end, min(end*2, len(p))
 		}
 		for end-lo > 1 {
-			if mid := (lo + end) / 2; len(hits(0, mid)) > 0 {
+			if mid := (lo + end) / 2; hits(0, mid) {
 				end = mid
 			} else {
 				lo = mid
@@ -71,13 +70,16 @@ func strip(text string, allow []string) (string, bool) {
 		}
 		from, hi := 0, end
 		for hi-from > 1 {
-			if mid := (from + hi) / 2; len(hits(mid, end)) > 0 {
+			if mid := (from + hi) / 2; hits(mid, end) {
 				from = mid
 			} else {
 				hi = mid
 			}
 		}
-		found := hits(from, end)
+		var found []string
+		if from < end && end <= len(p) {
+			found = detect(part(from, end), allow)
+		}
 		if len(found) == 0 {
 			return "", false // 空白などの区切りだけで見つかるものは、取り除く範囲を決められない
 		}
