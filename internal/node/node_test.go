@@ -85,8 +85,25 @@ func TestTriangleDedupAndPushDown(t *testing.T) {
 			t.Fatalf("%s: calls=%d", idx.peer, idx.calls.Load())
 		}
 	}
-	if names(resp)["R"] != 1 {
+	// Rへは、Pから直接届く道（1）とQを経由する道（2）があり、先に届いた方を使う。
+	if hops := names(resp)["R"]; hops < 1 || hops > 2 {
 		t.Fatalf("転送ホップ: %+v", resp.Hits)
+	}
+}
+func TestTriangleForwardsOnce(t *testing.T) {
+	a, _ := makeNode(t, "A", false, true, 0)
+	p, _ := makeNode(t, "P", true, true, 0)
+	q, _ := makeNode(t, "Q", true, true, 0)
+	r, _ := makeNode(t, "R", true, true, 0)
+	connect(a, p)
+	connect(a, q)
+	connect(p, q)
+	connect(q, r)
+	connect(r, p)
+	// 転送を1回に限ると、どの道が先でもRは必ず1ホップになる。
+	resp, e := a.Search(context.Background(), "search", Options{Hops: 1})
+	if e != nil || len(resp.Hits) != 4 || names(resp)["R"] != 1 {
+		t.Fatalf("転送ホップ: %+v %v", resp, e)
 	}
 }
 func TestHopsZero(t *testing.T) {

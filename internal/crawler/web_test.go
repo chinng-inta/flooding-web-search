@@ -163,6 +163,32 @@ func TestWebLimits(t *testing.T) {
 	}
 }
 
+// 前の巡回で見つけて待っているサイトも、転送先のサイトも、除外に足したら訪ねない。除外をやめれば、続きから回る。
+func TestWebExcludesQueuedAndMovedHosts(t *testing.T) {
+	w := newWeb(t, map[string]reply{
+		"a.test/":     page1("A", "", `<a href="http://b.test/">b</a><a href="http://old.c.test/">c</a>`),
+		"b.test/":     page1("B", "", ""),
+		"old.c.test/": {301, map[string]string{"Location": "http://new.c.test/"}, ""},
+		"new.c.test/": page1("C", "", ""),
+	})
+	c := Web{Seeds: []string{"http://a.test/"}, Limit: 1, State: filepath.Join(t.TempDir(), "web.db")}
+	if urls, _, e := w.run(t, c, classifier.Noop{}); e != nil || len(urls) != 1 {
+		t.Fatal(urls, e)
+	}
+	c.Limit, c.Exclude = 10, []string{"*.B.test", "new.c.test"}
+	if urls, _, e := w.run(t, c, classifier.Noop{}); e != nil || len(urls) != 0 || slices.ContainsFunc(w.hits, func(h string) bool { return strings.HasPrefix(h, "b.test") || strings.HasPrefix(h, "new.c.test") }) {
+		t.Fatal(urls, w.hits, e)
+	}
+	c.Exclude = nil
+	if urls, _, e := w.run(t, c, classifier.Noop{}); e != nil || !slices.Contains(urls, "http://b.test/") {
+		t.Fatal(urls, e)
+	}
+	c.Exclude = []string{"例え.test"}
+	if e := c.prepare(); e != nil || c.Exclude[0] != "xn--r8jz45g.test" {
+		t.Fatal(c.Exclude, e)
+	}
+}
+
 func TestWebFollowsMovedHost(t *testing.T) {
 	w := newWeb(t, map[string]reply{
 		"a.test/":      {301, map[string]string{"Location": "http://www.a.test/"}, ""},

@@ -1,0 +1,25 @@
+{
+  "name": "flooding-web-search",
+  "version": "0.2.0",
+  "description": "参加型の分散Web検索を、自分のピアを通して使う。同じPCで動くfwsdと、PATHにあるfwsコマンドが必要。Search the web through your own flooding-web-search peer.",
+  "author": {
+    "name": "chinng-inta"
+  },
+  "homepage": "https://github.com/chinng-inta/flooding-web-search",
+  "repository": "https://github.com/chinng-inta/flooding-web-search",
+  "license": "AGPL-3.0-only",
+  "keywords": [
+    "search",
+    "web-search",
+    "p2p",
+    "mcp"
+  ],
+  "mcpServers": {
+    "fws": {
+      "command": "fws",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

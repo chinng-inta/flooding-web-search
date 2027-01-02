@@ -7,38 +7,51 @@ import (
 	"strings"
 )
 
-// checkPathsは、fwsdが書き込む場所と、他のファイルの重なりを拒否する。
+// CheckPathsは、fwsdが書き込む場所と、他のファイルの重なりを拒否する。
 // 例えば合言葉と秘密鍵が同じ場所だと、起動時に鍵を上書きし、停止時に消してしまう。
-func (c Config) checkPaths(configPath string) error {
+// logsは、fwsdを起動する側が書くログの場所。
+func (c Config) CheckPaths(configPath string, logs ...string) error {
 	type entry struct {
 		name, path string
 		written    bool
+		dir        bool // 中のファイルも、fwsdが作ったり消したりする
 	}
-	index := entry{"index_path", locate(c.IndexPath), true}
+	index := entry{"index_path", locate(c.IndexPath), true, true}
 	entries := []entry{index}
-	for _, e := range []entry{
-		{"key_path", c.KeyPath, true},
-		{"admin.token_file", c.AdminTokenPath(), true},
-		{"mcp.token_file", c.MCPTokenPath(), true},
-		{"admission.state_file", c.StandingPath(), true},
-		{"dictionary_file", c.DictionaryPath(), true},
-		{"設定ファイル", configPath, false},
-		{"admission.list_file", c.Admission.ListFile, false},
-		{"exclusion.list_file", c.Exclusion.ListFile, false},
-		{"seed_file", c.SeedFile, false},
-		{"tls_cert", c.TLSCert, false},
-		{"tls_key", c.TLSKey, false},
-	} {
+	files := []entry{
+		{"key_path", c.KeyPath, true, false},
+		{"admin.token_file", c.AdminTokenPath(), true, false},
+		{"mcp.token_file", c.MCPTokenPath(), true, false},
+		{"admission.state_file", c.StandingPath(), true, false},
+		{"画面の巡回の作業場所", c.CrawlerDir(), true, true},
+		{"APIキーの保存先", c.ClassifierKeyDir(), true, true},
+		{"画面で変えた設定", c.SettingsPath(), true, false},
+		{"守る語の一覧", c.QueryGuardPath(), true, false},
+		{"dictionary_file", c.DictionaryPath(), true, false},
+		{"設定ファイル", configPath, false, false},
+		{"admission.list_file", c.Admission.ListFile, false, false},
+		{"exclusion.list_file", c.Exclusion.ListFile, false, false},
+		{"seed_file", c.SeedFile, false, false},
+		{"tls_cert", c.TLSCert, false, false},
+		{"tls_key", c.TLSKey, false, false},
+	}
+	for _, path := range logs {
+		files = append(files, entry{"起動のログ", path, true, false})
+	}
+	for _, e := range files {
 		if e.path == "" {
 			continue
 		}
 		e.path = locate(e.path)
-		if within(e.path, index.path) || within(index.path, e.path) {
+		if within(index.path, e.path) {
 			return fmt.Errorf("%sとindex_pathが重なっています。別の場所を指定してください", e.name)
 		}
 		for _, other := range entries {
 			if (e.written || other.written) && samePath(e.path, other.path) {
 				return fmt.Errorf("%sと%sが同じ場所を指しています。別の場所を指定してください", other.name, e.name)
+			}
+			if other.dir && within(e.path, other.path) || e.dir && within(other.path, e.path) {
+				return fmt.Errorf("%sと%sが重なっています。別の場所を指定してください", other.name, e.name)
 			}
 		}
 		entries = append(entries, e)

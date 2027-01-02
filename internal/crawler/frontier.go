@@ -88,6 +88,17 @@ func domainOf(origin string) string {
 
 var notPages = []string{".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico", ".css", ".js", ".json", ".xml", ".rss", ".pdf", ".zip", ".gz", ".tar", ".7z", ".exe", ".dmg", ".apk", ".mp3", ".mp4", ".webm", ".avi", ".mov", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".woff", ".woff2"}
 
+// excludedは、集めないドメインか、その下の名前かを返す。
+func (f *frontier) excluded(name string) bool {
+	return slices.ContainsFunc(f.exclude, func(x string) bool { return name == x || strings.HasSuffix(name, "."+x) })
+}
+
+// visitableは、originを回ってよいかを返す。待っているURLは、除外を決める前に加えたものかもしれないので、回る前にも調べる。
+func (f *frontier) visitable(origin string) bool {
+	u, e := url.Parse(origin)
+	return e == nil && !f.excluded(u.Hostname())
+}
+
 // wantedは、Web全体の巡回で取得する候補かを返す。
 func (f *frontier) wanted(target string) bool {
 	u, e := url.Parse(target)
@@ -98,10 +109,8 @@ func (f *frontier) wanted(target string) bool {
 	if net.ParseIP(name) != nil || !strings.Contains(name, ".") || strings.Contains(name, ":") {
 		return false
 	}
-	for _, x := range f.exclude {
-		if name == x || strings.HasSuffix(name, "."+x) {
-			return false
-		}
+	if f.excluded(name) {
+		return false
 	}
 	for _, x := range notPages {
 		if strings.HasSuffix(path, x) {
@@ -185,7 +194,8 @@ func (f *frontier) add(from string, links []string, counted map[string]bool) err
 
 // pickは、次に回るホストを最大nだけ選ぶ。回った回数の少ない順、リンク元の多い順。
 // 同じ順位では、名前の順だとhttpのサイトなどに偏るので、名前のハッシュの順にする。
-// skipにあるドメインは選ばない。選んだドメインはskipに加える。
+// skipにあるドメインと、除外したドメインは選ばない。待っているURLは残し、除外をやめたら続きから回る。
+// 選んだドメインはskipに加える。
 func (f *frontier) pick(n int, skip map[string]bool) ([]string, error) {
 	type candidate struct {
 		origin string
@@ -199,7 +209,7 @@ func (f *frontier) pick(n int, skip map[string]bool) ([]string, error) {
 			if e := json.Unmarshal(v, &h); e != nil {
 				return e
 			}
-			if h.Queued > 0 && h.Failures < maxHostFailures {
+			if h.Queued > 0 && h.Failures < maxHostFailures && f.visitable(string(k)) {
 				all = append(all, candidate{string(k), sha256.Sum256(k), h})
 			}
 			return nil

@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/net/idna"
+
 	"github.com/chinng-inta/flooding-web-search/internal/record"
 )
 
@@ -63,7 +65,12 @@ func (w *Web) prepare() error {
 		return fmt.Errorf("web.delayは1s〜%vです", maxDelay)
 	}
 	for i, d := range w.Exclude {
-		if w.Exclude[i] = strings.Trim(strings.ToLower(d), "."); w.Exclude[i] == "" || strings.ContainsAny(d, "/:") {
+		// 集めるURLの名前と同じ形にそろえる。違う形のままだと、除外が効かない。
+		name, e := strings.Trim(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(d)), "*."), "."), error(nil)
+		if strings.ContainsFunc(name, func(r rune) bool { return r > 127 }) {
+			name, e = idna.Lookup.ToASCII(name)
+		}
+		if w.Exclude[i] = name; e != nil || name == "" || strings.ContainsAny(name, "/:*") {
 			return fmt.Errorf("web.excludeには、ドメイン名だけを書いてください: %q", d)
 		}
 	}
@@ -159,7 +166,7 @@ func (c *Crawler) RunWeb(ctx context.Context, write func(record.Record) error) (
 				v, e := c.host(ctx, f, o, n, write)
 				// httpからhttpsやwwwへ転送するサイトは多いので、同じドメインの転送先を続けて回る。
 				rest := n - v.report.Fetched
-				if e == nil && v.moved != "" && rest > 0 && origin(v.moved) != o && domainOf(origin(v.moved)) == domainOf(o) {
+				if e == nil && v.moved != "" && rest > 0 && origin(v.moved) != o && domainOf(origin(v.moved)) == domainOf(o) && f.visitable(v.moved) {
 					before := v.report
 					v, e = c.host(ctx, f, origin(v.moved), rest, write)
 					v.report.Fetched += before.Fetched

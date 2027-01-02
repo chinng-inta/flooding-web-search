@@ -124,7 +124,7 @@ func (c *conn) policy() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.policyReason != "" {
-		return &policyError{c.policyReason}
+		return &policyError{reason: c.policyReason}
 	}
 	return nil
 }

@@ -105,6 +105,16 @@
               }
             }
           },
+          "422": {
+            "description": "検索語の保護により、送らずに止めた（query_blocked）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "混雑（busy）。間隔をあけてやり直す",
             "content": {
@@ -219,8 +229,16 @@
             "enum": [
               "invalid_request",
               "busy",
-              "shutting_down"
+              "shutting_down",
+              "query_blocked"
             ]
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "query_blockedのとき、止めた理由の種類。wordは登録した守る語"
           }
         }
       },
@@ -270,6 +288,10 @@
             "additionalProperties": {
               "type": "integer"
             }
+          },
+          "sent_query": {
+            "type": "string",
+            "description": "守る語を置き換えたか、個人情報らしい部分を取り除いたときだけ、実際に送った検索語"
           }
         }
       },

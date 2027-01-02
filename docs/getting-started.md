@@ -16,6 +16,40 @@
 
 公開鍵は、接続先が本物かを確かめるために使う。このリポジトリ以外で見つけた値は使わない。
 
+## いちばん簡単な始め方
+
+コマンドも設定の編集も使わない方法。v0.1.1までの配布物には、この起動ファイルは入っていない。
+
+1. [Releases](https://github.com/chinng-inta/flooding-web-search/releases)から、自分のOS用のファイルを取得し、**すべて展開する**。
+2. 起動ファイルを開く。
+
+   | OS | 起動ファイル |
+   |---|---|
+   | Windows | `start-fws.cmd`をダブルクリック |
+   | macOS | `start-fws.command`をダブルクリック |
+   | Linux | 端末で`./start-fws.sh` |
+
+3. 画面がブラウザーで開く。初回は、日本語の辞書（約12MB）の取得を待つ。
+
+検索だけを行う設定で始まり、自分のPCからは何も公開しない。黒いウィンドウ（端末）を閉じると止まる。画面を閉じてしまったら、そのウィンドウでEnterを押すか、起動ファイルをもう一度開く。
+
+実行ファイルに開発元の署名がないため、初回にOSの警告が出る。このリポジトリのReleasesから取得したことを確かめてから進める。
+
+- Windows：「WindowsによってPCが保護されました」と出たら、「詳細情報」から「実行」を選ぶ。
+- macOS：一度開いて断られた後、「システム設定」の「プライバシーとセキュリティ」で「このまま開く」を選ぶ（[Appleの説明](https://support.apple.com/ja-jp/102445)）。起動ファイルの後に、`fws`と`fwsd`でも同じ操作が要ることがある。
+
+設定、鍵、索引は次の場所に置く。新しい版に替えるときは、動いているものを止め、新しいフォルダーの起動ファイルを開けば、そのまま引き継ぐ。
+
+| OS | 場所 |
+|---|---|
+| Windows | `%LocalAppData%\flooding-web-search` |
+| macOS | `~/Library/Application Support/flooding-web-search` |
+| Linux | `~/.local/share/flooding-web-search` |
+
+起動ファイルの中身は`fws start`で、`-dir`で場所を変えられる。自分で書いた設定を使う場合、設定の中の相対パスは、その場所から数える。うまく動かないときは、この場所の`fws-start.log`を見る。8080番や8081番が使われていると、初回は次の空いている番号を設定に書く。その場合、`fws search`などのコマンドには、設定の`api_listen`の番号を`-api http://127.0.0.1:番号`で付ける。
+
+以下は、Dockerを使う場合と、設定を自分で書く場合の手順。
+
 ## 1. 設定ファイルを作る
 
 [見本](../deploy/quickstart/config.example.yaml)をコピーして使う。上の表の中継は、書き込んである。見本は検索だけを行う設定で、自分のPCからは何も公開しない。
@@ -35,11 +69,19 @@ docker compose exec fws fws status
 docker compose exec fws fws search -q ニュース
 ```
 
+ブラウザーで使う場合は、次で表示されるリンクを、同じPCで5分以内に開く（[画面で使う](web-ui.md)）。
+
+```sh
+docker compose exec fws fws ui -config /etc/fws/config.yaml
+```
+
+8081番を他のソフトが使っていると起動に失敗する。その場合は[番号を変える](web-ui.md#見本より前からあるピアで使う)。
+
 WindowsではPowerShellを使う。Git Bashは`/etc/fws/config.yaml`のようなコンテナ内のパスをWindowsのパスに書き換えるため、このページの一部のコマンドが失敗する。Git Bashを使う場合は、先に`export MSYS_NO_PATHCONV=1`を実行する。
 
 ### 実行ファイルを使う場合
 
-[Releases](https://github.com/chinng-inta/flooding-web-search/releases)から、自分のOS用のファイルを取得して展開する。設定の`key_path`と`index_path`を、`data/identity.key`と`data/index-v3`に変える。
+[Releases](https://github.com/chinng-inta/flooding-web-search/releases)から、自分のOS用のファイルを取得して展開する。設定の`key_path`と`index_path`を、`data/identity.key`と`data/index-v3`に、`ui`の`listen`を`127.0.0.1:8081`に変え、`allow_non_loopback`の行を消す。
 
 ```sh
 ./fwsd -config config.yaml
@@ -50,6 +92,12 @@ WindowsではPowerShellを使う。Git Bashは`/etc/fws/config.yaml`のような
 ```sh
 ./fws status
 ./fws search -q ニュース
+```
+
+ブラウザーで使う場合は、次で表示されるリンクを、同じPCで5分以内に開く（[画面で使う](web-ui.md)）。
+
+```sh
+./fws ui -config config.yaml
 ```
 
 ### 日本語の辞書
@@ -136,7 +184,7 @@ docker compose up -d
 {"url":"https://example.com/post","title":"記事の題名","lang":"ja"}
 ```
 
-設定の`serve`を`true`にして起動し直し、投入する。
+[画面](web-ui.md)の設定で提供を始めるか、設定の`serve`を`true`にして起動し直し、投入する。画面で一度変えた後は、画面の設定が優先される。
 
 ```sh
 docker compose up -d --force-recreate

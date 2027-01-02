@@ -1,0 +1,20 @@
+[
+  ".claude-plugin/marketplace.json",
+  "plugins/flooding-web-search-docker/.claude-plugin/plugin.json",
+  "plugins/flooding-web-search-docker/LICENSE",
+  "plugins/flooding-web-search-docker/mcp.json",
+  "plugins/flooding-web-search-docker/plugin.json",
+  "plugins/flooding-web-search-docker/skills/flooding-web-search/SKILL.md",
+  "plugins/flooding-web-search-docker/skills/flooding-web-search/references/command-line.md",
+  "plugins/flooding-web-search-remote/.claude-plugin/plugin.json",
+  "plugins/flooding-web-search-remote/LICENSE",
+  "plugins/flooding-web-search-remote/plugin.json",
+  "plugins/flooding-web-search-remote/skills/flooding-web-search/SKILL.md",
+  "plugins/flooding-web-search-remote/skills/flooding-web-search/references/command-line.md",
+  "plugins/flooding-web-search/.claude-plugin/plugin.json",
+  "plugins/flooding-web-search/LICENSE",
+  "plugins/flooding-web-search/mcp.json",
+  "plugins/flooding-web-search/plugin.json",
+  "plugins/flooding-web-search/skills/flooding-web-search/SKILL.md",
+  "plugins/flooding-web-search/skills/flooding-web-search/references/command-line.md"
+]

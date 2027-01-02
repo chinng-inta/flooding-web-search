@@ -85,33 +85,36 @@ func urls(recs []record.Record) []string {
 
 // adminは稼働中のfwsdへ、合言葉を付けて依頼する。bodyがnilなら読み出しだけを行う。
 func admin(c config.Config, path, kind string, body []byte) error {
-	token, e := api.ReadToken(c.AdminTokenPath())
-	if e != nil {
-		return fmt.Errorf("管理用の合言葉を読めません。fwsdが稼働中で、同じ設定ファイルと利用者で実行しているか確認してください: %w", e)
-	}
-	endpoint := "http://" + c.APIListen
-	h, e := client(endpoint)
-	if e != nil {
-		return e
-	}
-	h.Timeout = config.AdminTimeout
 	method := http.MethodPost
 	if body == nil {
 		method = http.MethodGet
 	}
+	return show(adminDo(c, method, path, kind, body))
+}
+func adminDo(c config.Config, method, path, kind string, body []byte) (*http.Response, error) {
+	token, e := api.ReadToken(c.AdminTokenPath())
+	if e != nil {
+		return nil, fmt.Errorf("管理用の合言葉を読めません。fwsdが稼働中で、同じ設定ファイルと利用者で実行しているか確認してください: %w", e)
+	}
+	endpoint := "http://" + c.APIListen
+	h, e := client(endpoint)
+	if e != nil {
+		return nil, e
+	}
+	h.Timeout = config.AdminTimeout
 	req, e := http.NewRequest(method, endpoint+path, bytes.NewReader(body))
 	if e != nil {
-		return e
+		return nil, e
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if kind != "" {
 		req.Header.Set("Content-Type", kind)
 	}
-	return show(h.Do(req))
+	return h.Do(req)
 }
 
 // crawlは、書き出しながら巡回し、サイトごとの結果を標準エラー出力に出す。途中で止まっても、書き出した分は残る。
-func crawl(path, out string) error {
+func crawl(path, out string, attached bool) error {
 	c, e := crawler.Load(path)
 	if e != nil {
 		return e
@@ -133,6 +136,12 @@ func crawl(path, out string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if attached {
+		// 起動したfwsdが止まるか、中止を頼むと、標準入力が閉じる。
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		go func() { _, _ = io.Copy(io.Discard, os.Stdin); cancel() }()
+	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	if c.Web != nil {
@@ -167,20 +176,21 @@ func crawl(path, out string) error {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("使い方: fws crawl|ingest|delete|search|mcp|keygen|dictionary|status|health|metrics|version")
+		return fmt.Errorf("使い方: fws start|crawl|ingest|delete|search|ui|protect|mcp|keygen|dictionary|status|health|metrics|version")
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
 	case "crawl":
 		cfg := f.String("config", "crawl.yaml", "巡回の設定ファイル")
 		out := f.String("out", "", "書き出すJSONLファイル。-なら標準出力")
+		attached := f.Bool("until-stdin-closes", false, "標準入力が閉じたら止める。fwsdが使う")
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
 		if *out == "" {
 			return fmt.Errorf("-outは必須です")
 		}
-		return crawl(*cfg, *out)
+		return crawl(*cfg, *out, *attached)
 	case "ingest", "delete":
 		cfg := f.String("config", "config.yaml", "設定ファイル")
 		file := f.String("file", "", "JSONLファイル。-なら標準入力")
@@ -319,6 +329,12 @@ func run(args []string) error {
 			v.Set("category", *category)
 		}
 		return get(*endpoint, "/v1/search?"+v.Encode())
+	case "protect":
+		return protect(f, args[1:])
+	case "start":
+		return start(f, args[1:])
+	case "ui":
+		return ui(f, args[1:])
 	case "mcp":
 		endpoint := f.String("api", "http://127.0.0.1:8080", "ローカルAPI")
 		if e := f.Parse(args[1:]); e != nil {

@@ -148,3 +148,37 @@ const (
 	MaxAdminBodyBytes = 32 << 20
 	AdminTimeout      = 5 * time.Minute
 )
+
+// 検索語の保護（ADR-0020）。
+const (
+	MaxQueryGuardWords     = 1000
+	MaxQueryGuardWordBytes = 256
+	MaxQueryGuardFileBytes = 1 << 20
+	// 1つの検索語から取り除く回数。超えたら検索を止める。
+	MaxQueryGuardRemovals = 5
+)
+
+// 画面で変える設定と、再起動しない接続の切り替え（ADR-0021）。
+const (
+	MaxSettingsFileBytes = 1 << 20
+	// 新しい接続を待って古い接続を残しておく、最長の時間。
+	PeerSwapTimeout   = 10 * time.Second
+	MaxCrawlSeeds     = 200
+	MaxCrawlWikipedia = 10
+	MaxCrawlPages     = 5000
+	// 確認待ちがこの件数を超えたら、次の巡回を始めない。
+	MaxPendingRecords = 20000
+	CrawlStopTimeout  = 5 * time.Second
+	CrawlCheckEvery   = time.Minute
+	// 画面を開くリンクの期限と、画面を閉じたままにしたときの期限。
+	UILinkTimeout     = 5 * time.Minute
+	StartPollInterval = 250 * time.Millisecond // fws startが、fwsdの起動を待つ間隔
+	StartLinkTimeout  = 15 * time.Second       // 受け付けを始めたfwsdから、画面のリンクをもらえるまで待つ時間
+	StartPortTries    = 20                     // fws startが、空いている番号を探す数
+	UISessionTimeout  = 12 * time.Hour
+	MaxUISessions     = 16
+	// 検索と、分類サービスの試験が終わるまで待てる長さ。
+	UIRequestTimeout = 45 * time.Second
+	MaxUIBodyBytes   = 2 << 20
+	MaxAPIKeyBytes   = 4096
+)

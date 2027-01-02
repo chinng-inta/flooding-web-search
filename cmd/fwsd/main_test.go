@@ -36,16 +36,24 @@ type daemon struct {
 // startは、運用の設定を1つも書かない従来の設定ファイルで起動する。
 func start(t *testing.T, extra string) *daemon {
 	t.Helper()
-	dir := t.TempDir()
+	return startWith(t, t.TempDir(), func(d *daemon) string {
+		return fmt.Sprintf("public: true\nserve: true\nallow_insecure_ws: true\nlisten: %q\n%s", d.listen, extra)
+	})
+}
+
+// startWithは、場所と待ち受け口のほかを、呼び出し側の設定で起動する。
+func startWith(t *testing.T, dir string, extra func(*daemon) string) *daemon {
+	t.Helper()
 	d := &daemon{dir: dir, api: freeAddress(t), listen: freeAddress(t), config: filepath.Join(dir, "config.yaml"), done: make(chan error, 1)}
-	text := fmt.Sprintf("public: true\nserve: true\nallow_insecure_ws: true\nlisten: %q\napi_listen: %q\nkey_path: %q\nindex_path: %q\n%s", d.listen, d.api, filepath.Join(dir, "identity.key"), filepath.Join(dir, "index"), extra)
+	text := fmt.Sprintf("api_listen: %q\nkey_path: %q\nindex_path: %q\n%s", d.api, filepath.Join(dir, "identity.key"), filepath.Join(dir, "index"), extra(d))
 	if e := os.WriteFile(d.config, []byte(text), 0o600); e != nil {
 		t.Fatal(e)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.stop = cancel
-	go func() { d.done <- run(ctx, d.config) }()
-	t.Cleanup(cancel)
+	ended := make(chan struct{})
+	go func() { defer close(ended); d.done <- run(ctx, d.config) }()
+	t.Cleanup(func() { cancel(); <-ended }) // 一時ディレクトリを消す前に、書き込みを終える
 	for end := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
 		if code, _ := d.get("/readyz"); code == 200 {
 			return d

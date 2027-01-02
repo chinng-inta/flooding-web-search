@@ -18,6 +18,12 @@ for target in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; d
 		-o "dist/$name/" ./cmd/fwsd ./cmd/fws
 	cp LICENSE THIRD_PARTY_LICENSES.txt README.md CHANGELOG.md "dist/$name/"
 	cp deploy/quickstart/config.example.yaml "dist/$name/"
+	# ダブルクリックで始める起動ファイル。
+	case $os in
+	windows) cp deploy/launcher/start-fws.cmd "dist/$name/" ;;
+	darwin) cp deploy/launcher/start-fws.command "dist/$name/" ;;
+	*) cp deploy/launcher/start-fws.sh "dist/$name/" ;;
+	esac
 	mkdir "dist/$name/skills"
 	cp -R skills/flooding-web-search "dist/$name/skills/"
 	if [ "$os" = windows ]; then

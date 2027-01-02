@@ -17,6 +17,8 @@ Go＋Bleve（BM25）＋WebSocketで動く、中央検索サーバーを持たな
 | 目的 | 文書 |
 |---|---|
 | 初めて使う、鍵をバックアップする、自分のデータを提供する | [はじめに](docs/getting-started.md) |
+| ダブルクリックで始める | [いちばん簡単な始め方](docs/getting-started.md#いちばん簡単な始め方) |
+| ブラウザーの画面で検索し、接続先や設定を変える | [画面で使う](docs/web-ui.md) |
 | 検索語が誰に見えるか、何が公開されるかを知る | [検索語と公開される情報](docs/privacy.md) |
 | 配る内容と、削除の基準を知る | [配る内容と削除の基準](docs/content-policy.md) |
 | 脆弱性を報告する | [セキュリティ](SECURITY.md) |
@@ -28,6 +30,7 @@ Go＋Bleve（BM25）＋WebSocketで動く、中央検索サーバーを持たな
 | 死活の確認、警告、停止、稼働中の索引の更新、状態の一覧 | [運用](docs/operations.md) |
 | 分類の一覧を見る | [カテゴリの一覧](docs/categories.md) |
 | ClaudeなどにMCPでつなぐ | [MCPでつなぐ](docs/mcp.md) |
+| AIエージェントのプラグインで簡単に導入する | [プラグインで導入する](docs/plugins.md) |
 | AIエージェントでの注意、スキル、ツールとHTTP APIの内容を知る | [AIエージェントから使う](docs/agents.md) |
 | Webクローラーで集めて索引に入れる | [Webクローラーで集めて投入する](docs/crawl-and-ingest.md) |
 | 特定のページやサイトを除外する | [除外リストの運用手順](docs/exclusion-list.md) |
@@ -98,4 +101,4 @@ make e2e
 
 Windowsでは`python scripts/e2e.py`で同じE2Eを実行できます。毎回新しいvolumeへCLIで投入し、5ノード統合、公開/非公開起点のホップ0、via_hops=1、URL統合、混在言語、serve=false、応答停止、共有接続の継続、再接続、実WS三角、メトリクスの値を検証します。終了後は今回作成したプロジェクトとvolumeだけを削除します。`FWS_E2E_KEEP=1`で終了後もノードを残せます。
 
-設定の`crawl`はfalse固定で、クロールは別コマンドの`fws crawl`で行います。fwsdの自動クロール・カテゴリルーティング・動的ピア発見はフェーズ2です。検索対象はURL・タイトル・説明・分類メタデータで、本文全文は索引化も配布もしません。詳細は[設計](docs/design.md)、[プロトコル](docs/protocol.md)、[依存の選択理由](docs/dependencies.md)を参照してください。
+設定の`crawl`はfalse固定で、クロールは別コマンドの`fws crawl`で行います。画面で設定すると、`fwsd`が`fws crawl`を別プロセスで動かします。カテゴリルーティング・動的ピア発見はフェーズ2です。検索対象はURL・タイトル・説明・分類メタデータで、本文全文は索引化も配布もしません。詳細は[設計](docs/design.md)、[プロトコル](docs/protocol.md)、[依存の選択理由](docs/dependencies.md)を参照してください。

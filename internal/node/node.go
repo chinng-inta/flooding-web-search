@@ -18,8 +18,10 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/prometheus/client_golang/prometheus"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -63,6 +65,26 @@ type Node struct {
 	// 除外リスト。設定しなければnilで、何も外さない。
 	exclusion *exclusion.List
 	excluded  *prometheus.CounterVec
+	// Guardは、自分の検索語を送る前に調べる（ADR-0020）。起動前にだけ設定する。nilなら何もしない。
+	Guard QueryGuard
+	// serveは、設定ファイルの値を画面から変えたときの値。
+	serve atomic.Pointer[bool]
+}
+
+// Servingは、自分の索引を他のピアの検索に使わせているかを返す。
+func (n *Node) Serving() bool {
+	if v := n.serve.Load(); v != nil {
+		return *v
+	}
+	return n.Config.Serve
+}
+
+// SetServeは、再起動せずに提供を始めるか止める。相手に示す役割は、つなぎ直すまで変わらない。
+func (n *Node) SetServe(serve bool) { n.serve.Store(&serve) }
+
+// QueryGuardは、検索語を送る前に、止めるか置き換える。
+type QueryGuard interface {
+	Protect(text string, fixed ...string) (sent string, replaced bool, err error)
 }
 type bucket struct {
 	violations int
@@ -95,7 +117,7 @@ type job struct {
 	pathCursor                              int
 	parent                                  transport.Conn
 	output                                  chan event
-	origin                                  bool
+	origin, localOnly                       bool
 	finished                                chan struct{}
 	finishOnce                              sync.Once
 	replyDeadline                           time.Time
@@ -109,13 +131,17 @@ type Options struct {
 	TopK, Hops int
 	Timeout    time.Duration
 	Filters    index.Filters
+	// LocalOnlyは、つながっている相手がいても、自分の索引だけを調べる。
+	LocalOnly bool
 }
 type Response struct {
-	QueryID  string      `json:"query_id"`
-	Hits     []merge.Hit `json:"hits"`
-	Partial  bool        `json:"partial"`
-	Complete bool        `json:"complete"`
-	Coverage string      `json:"coverage"`
+	QueryID string `json:"query_id"`
+	// SentQueryは、守る語を置き換えたときに、実際に送った検索語。
+	SentQuery string      `json:"sent_query,omitempty"`
+	Hits      []merge.Hit `json:"hits"`
+	Partial   bool        `json:"partial"`
+	Complete  bool        `json:"complete"`
+	Coverage  string      `json:"coverage"`
 	// MissingHitsは、出所ピアの署名した目録にあるのに届かなかった結果の件数。
 	MissingHits int            `json:"missing_hits"`
 	ElapsedMS   int64          `json:"elapsed_ms"`
@@ -433,6 +459,9 @@ func (n *Node) accept(c transport.Conn, q protocol.Message) {
 	go n.run(j)
 }
 func (n *Node) targets(j *job) map[string]child {
+	if j.localOnly {
+		return map[string]child{}
+	}
 	n.mu.Lock()
 	cs := make([]transport.Conn, 0, len(n.conns))
 	for _, c := range n.conns {
@@ -483,7 +512,7 @@ func (n *Node) targets(j *job) map[string]child {
 	return out
 }
 func (n *Node) local(j *job) {
-	if n.Index == nil || (!j.origin && !n.Config.Serve) {
+	if n.Index == nil || (!j.origin && !n.Serving()) {
 		n.deliver(j, event{local: true})
 		return
 	}
@@ -498,7 +527,8 @@ func (n *Node) local(j *job) {
 		n.deliver(j, event{local: true, err: e})
 		return
 	}
-	if len(hits) == 0 {
+	// 調べている間に提供を止めた場合も、結果を返さない。
+	if len(hits) == 0 || !j.origin && !n.Serving() {
 		n.deliver(j, event{local: true})
 		return
 	}
@@ -893,6 +923,19 @@ func (n *Node) Search(ctx context.Context, text string, o Options) (Response, er
 	if e := q.ValidateQuery(); e != nil {
 		return Response{}, e
 	}
+	sentQuery := ""
+	if n.Guard != nil {
+		sent, replaced, e := n.Guard.Protect(text, slices.Concat(o.Filters.Lang, o.Filters.Categories)...)
+		if e != nil {
+			return Response{}, e
+		}
+		if replaced {
+			q.Q, sentQuery = sent, sent
+			if e := q.ValidateQuery(); e != nil {
+				return Response{}, e
+			}
+		}
+	}
 	n.mu.Lock()
 	n.cleanup(start)
 	if n.stoppingLocked() {
@@ -915,14 +958,14 @@ func (n *Node) Search(ctx context.Context, text string, o Options) (Response, er
 	defer stop()
 	defer cleanup()
 	defer cancel(context.Canceled)
-	j := &job{q: q, ctx: runCtx, cancel: cancel, cleanup: cleanup, output: make(chan event, config.EventQueue+1), origin: true, finished: make(chan struct{})}
+	j := &job{q: q, ctx: runCtx, cancel: cancel, cleanup: cleanup, output: make(chan event, config.EventQueue+1), origin: true, localOnly: o.LocalOnly, finished: make(chan struct{})}
 	n.jobs[q.QueryID] = j
 	n.remember(q.QueryID, deadline.Add(l.CacheGrace))
 	n.wg.Add(1)
 	n.mu.Unlock()
 	go n.run(j)
 	var batches []merge.Batch
-	resp := Response{QueryID: q.QueryID, Coverage: "bounded"}
+	resp := Response{QueryID: q.QueryID, SentQuery: sentQuery, Coverage: "bounded"}
 	consume := func(m protocol.Message) {
 		if m.Type == "result" {
 			hits := make([]index.Hit, len(m.Hits))

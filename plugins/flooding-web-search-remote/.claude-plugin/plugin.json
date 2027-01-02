@@ -1,0 +1,41 @@
+{
+  "name": "flooding-web-search-remote",
+  "version": "0.2.0",
+  "description": "参加型の分散Web検索を、自分のピアを通して使う。別のPCのピアに、HTTPのMCPでつなぐ。For a peer on another computer.",
+  "author": {
+    "name": "chinng-inta"
+  },
+  "homepage": "https://github.com/chinng-inta/flooding-web-search",
+  "repository": "https://github.com/chinng-inta/flooding-web-search",
+  "license": "AGPL-3.0-only",
+  "keywords": [
+    "search",
+    "web-search",
+    "p2p",
+    "mcp"
+  ],
+  "mcpServers": {
+    "fws": {
+      "type": "http",
+      "url": "${user_config.url}",
+      "headers": {
+        "Authorization": "Bearer ${user_config.token}"
+      }
+    }
+  },
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "ピアのMCPのURL",
+      "description": "例: http://192.0.2.10:8090/mcp",
+      "required": true
+    },
+    "token": {
+      "type": "string",
+      "title": "合言葉",
+      "description": "ピアのmcp.tokenの値",
+      "sensitive": true,
+      "required": true
+    }
+  }
+}

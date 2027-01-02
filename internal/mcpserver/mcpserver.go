@@ -54,9 +54,10 @@ type Hit struct {
 }
 
 type searchOutput struct {
-	Hits        []Hit `json:"hits"`
-	Partial     bool  `json:"partial" jsonschema:"trueなら一部のピアの結果が欠けている。間隔をあけて検索し直すと増えることがある"`
-	MissingHits int   `json:"missing_hits" jsonschema:"途中で失われたことが分かっている結果の件数"`
+	Hits        []Hit  `json:"hits"`
+	Partial     bool   `json:"partial" jsonschema:"trueなら一部のピアの結果が欠けている。間隔をあけて検索し直すと増えることがある"`
+	MissingHits int    `json:"missing_hits" jsonschema:"途中で失われたことが分かっている結果の件数"`
+	SentQuery   string `json:"sent_query,omitempty" jsonschema:"守る語を置き換えたか、個人情報らしい部分を取り除いたときに、実際に送った検索語"`
 }
 
 type category struct {
@@ -149,7 +150,7 @@ func search(ctx context.Context, client *http.Client, endpoint string, in search
 	if e := json.Unmarshal(body, &r); e != nil {
 		return searchOutput{}, fmt.Errorf("fwsdの応答を解釈できません。-apiの指定を確かめてください")
 	}
-	out := searchOutput{Hits: make([]Hit, 0, len(r.Hits)), Partial: r.Partial, MissingHits: r.MissingHits}
+	out := searchOutput{Hits: make([]Hit, 0, len(r.Hits)), Partial: r.Partial, MissingHits: r.MissingHits, SentQuery: r.SentQuery}
 	for _, h := range r.Hits {
 		hit := Hit{URL: h.URL, Title: h.Title, Description: clip(h.Description), Lang: h.Lang, Categories: h.Categories, PeerID: h.PeerID}
 		for _, source := range h.Sources {

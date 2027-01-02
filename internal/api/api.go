@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/chinng-inta/flooding-web-search/internal/node"
+	"github.com/chinng-inta/flooding-web-search/internal/queryguard"
 	"github.com/chinng-inta/flooding-web-search/internal/transport"
 	"github.com/chinng-inta/flooding-web-search/taxonomy"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -33,6 +34,10 @@ type Options struct {
 	Token string
 	// Certificateは自分で終端するTLS証明書の状態を返す。使わなければnilを返す。
 	Certificate func() *Certificate
+	// Guardは検索語の保護の設定。nilなら設定の窓口を出さない。
+	Guard *queryguard.Guard
+	// UILinkは画面を1回だけ開けるリンクを作る。画面が無効ならnil。
+	UILink func() string
 }
 
 // Certificateは状態一覧に載せる証明書の状態。
@@ -77,7 +82,7 @@ func Handler(n *node.Node, o Options) http.Handler {
 	admin(mux, n, o)
 	mux.Handle("GET /metrics", promhttp.HandlerFor(n.Metrics.Registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
-		jsonResponse(w, 200, map[string]interface{}{"peer_id": n.PeerID, "public": n.Config.Public, "serve": n.Config.Serve, "connections": n.Connections()})
+		jsonResponse(w, 200, map[string]interface{}{"peer_id": n.PeerID, "public": n.Config.Public, "serve": n.Serving(), "connections": n.Connections()})
 	})
 	mux.HandleFunc("GET /v1/search", func(w http.ResponseWriter, r *http.Request) {
 		v := r.URL.Query()
@@ -108,6 +113,11 @@ func Handler(n *node.Node, o Options) http.Handler {
 		o.Filters.Categories = v["category"]
 		resp, err := n.Search(r.Context(), v.Get("q"), o)
 		if err != nil {
+			var blocked *queryguard.Blocked
+			if errors.As(err, &blocked) {
+				jsonResponse(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error(), "code": "query_blocked", "kinds": blocked.Kinds})
+				return
+			}
 			status := 400
 			if errors.Is(err, node.ErrBusy) {
 				status = 429
