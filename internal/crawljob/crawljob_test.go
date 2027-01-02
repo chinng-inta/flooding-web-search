@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -471,7 +472,7 @@ func TestKeysStayOnDisk(t *testing.T) {
 		t.Fatal(e)
 	}
 	path := f.Keys.Path("jev")
-	if i, e := os.Stat(path); e != nil || i.Mode().Perm() != 0o600 {
+	if i, e := os.Stat(path); e != nil || runtime.GOOS != "windows" && i.Mode().Perm() != 0o600 {
 		t.Fatal(i, e)
 	}
 	f.set.Provider = "jev"

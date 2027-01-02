@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -237,7 +238,7 @@ func TestAllowAndReopen(t *testing.T) {
 	if _, e := again.Apply("社外秘"); e == nil {
 		t.Error("保存した語が効かない")
 	}
-	if i, e := os.Stat(g.path); e != nil || i.Mode().Perm()&0o077 != 0 {
+	if i, e := os.Stat(g.path); e != nil || runtime.GOOS != "windows" && i.Mode().Perm()&0o077 != 0 {
 		t.Errorf("ほかの利用者が読める: %v %v", i.Mode(), e)
 	}
 	if e := os.WriteFile(g.path, []byte(`{"words":[`), 0o600); e != nil {
