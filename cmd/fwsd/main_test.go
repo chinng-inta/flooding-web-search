@@ -51,8 +51,9 @@ func startWith(t *testing.T, dir string, extra func(*daemon) string) *daemon {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.stop = cancel
-	go func() { d.done <- run(ctx, d.config) }()
-	t.Cleanup(cancel)
+	ended := make(chan struct{})
+	go func() { defer close(ended); d.done <- run(ctx, d.config) }()
+	t.Cleanup(func() { cancel(); <-ended }) // 一時ディレクトリを消す前に、書き込みを終える
 	for end := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
 		if code, _ := d.get("/readyz"); code == 200 {
 			return d

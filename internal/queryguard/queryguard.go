@@ -38,6 +38,8 @@ type Word struct {
 type Settings struct {
 	Words []Word   `json:"words"`
 	Allow []string `json:"allow"`
+	// Stopは、書式で見つけたものを取り除かずに、検索を止める。
+	Stop bool `json:"stop,omitempty"`
 }
 
 // Blockedは、送らずに止めた理由。登録した語や見つけた文字列は含めない。
@@ -55,6 +57,8 @@ func (b *Blocked) Error() string {
 type Result struct {
 	Text     string
 	Replaced bool
+	// Removedは、書式で見つけて取り除いた種類。
+	Removed []string
 }
 
 type word struct {
@@ -109,7 +113,7 @@ func Open(path string) (*Guard, error) {
 func (g *Guard) Settings() Settings {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return Settings{Words: slices.Clone(g.set.Words), Allow: slices.Clone(g.set.Allow)}
+	return Settings{Words: slices.Clone(g.set.Words), Allow: slices.Clone(g.set.Allow), Stop: g.set.Stop}
 }
 
 // Updateは今の内容を書き換えて保存する。保存できたときだけ、次の検索から効く。
@@ -150,7 +154,7 @@ func (e *SaveError) Unwrap() error { return e.Err }
 
 // prepareは内容を確かめ、照合用の形を作る。長い語を先に調べる。
 func prepare(s Settings) (Settings, []word, error) {
-	out := Settings{Words: []Word{}, Allow: []string{}}
+	out := Settings{Words: []Word{}, Allow: []string{}, Stop: s.Stop}
 	for _, k := range s.Allow {
 		if !slices.ContainsFunc(Patterns, func(p Pattern) bool { return p.Kind == k }) {
 			return out, nil, fmt.Errorf("種類 %q はありません", k)
@@ -202,23 +206,28 @@ func (g *Guard) Apply(text string) (Result, error) {
 		return Result{Text: text}, nil
 	}
 	g.mu.RLock()
-	list, allow := g.list, g.set.Allow
+	list, allow, stop := g.list, g.set.Allow, g.set.Stop
 	g.mu.RUnlock()
-	kinds := []string{}
 	f := fold(text)
 	matches := find(f, list)
-	for _, m := range matches {
-		if m.word.Action == ActionBlock {
+	blocked := slices.ContainsFunc(matches, func(m match) bool { return m.word.Action == ActionBlock })
+	// 語を置き換える前の文で書式を調べる。置き換えで書式が崩れ、残りが送られるのを防ぐ。
+	removed := detect(f, allow)
+	if blocked || stop && len(removed) > 0 {
+		kinds := []string{}
+		if blocked {
 			kinds = append(kinds, KindWord)
-			break
 		}
+		return Result{}, &Blocked{append(kinds, removed...)}
 	}
-	// 置き換える前の文でも書式を調べる。置き換えで書式が崩れ、残りが送られるのを防ぐ。
-	kinds = append(kinds, detect(f, allow)...)
-	if len(kinds) > 0 {
-		return Result{}, &Blocked{kinds}
+	if len(removed) > 0 {
+		var ok bool
+		if text, ok = strip(text, allow); !ok {
+			return Result{}, &Blocked{removed}
+		}
+		matches = find(fold(text), list)
 	}
-	if len(matches) == 0 {
+	if len(matches) == 0 && len(removed) == 0 {
 		return Result{Text: text}, nil
 	}
 	var b strings.Builder
@@ -231,17 +240,20 @@ func (g *Guard) Apply(text string) (Result, error) {
 	b.WriteString(text[at:])
 	out := strings.TrimSpace(b.String())
 	if out == "" {
-		return Result{}, &Blocked{[]string{KindWord}}
+		if len(removed) == 0 {
+			removed = []string{KindWord}
+		}
+		return Result{}, &Blocked{removed}
 	}
 	// 置き換えた結果、前後の字とつながって守る語になった場合は送らない。
 	f = fold(out)
 	if len(find(f, list)) > 0 {
 		return Result{}, &Blocked{[]string{KindWord}}
 	}
-	if kinds = detect(f, allow); len(kinds) > 0 {
+	if kinds := detect(f, allow); len(kinds) > 0 {
 		return Result{}, &Blocked{kinds}
 	}
-	return Result{Text: out, Replaced: true}, nil
+	return Result{Text: out, Replaced: true, Removed: removed}, nil
 }
 
 // Protectは、送る検索語を返す。fixedは書き換えられない値（言語や分類の指定）で、守る語があれば止める。
@@ -249,7 +261,11 @@ func (g *Guard) Protect(text string, fixed ...string) (string, bool, error) {
 	for _, value := range fixed {
 		r, e := g.Apply(value)
 		if e == nil && r.Replaced {
-			e = &Blocked{[]string{KindWord}}
+			kinds := r.Removed
+			if len(kinds) == 0 {
+				kinds = []string{KindWord}
+			}
+			e = &Blocked{kinds}
 		}
 		if e != nil {
 			return "", false, e

@@ -270,6 +270,9 @@ func TestScreenKeepsKeysAndHoldsPages(t *testing.T) {
 	}
 	s.ok("PUT", "/api/guard", map[string]any{"words": []map[string]string{{"word": "secretname", "action": "block"}}, "allow": []string{}})
 	s.fails("POST", "/api/search", map[string]string{"query": "secretname bread"}, 422, "query_blocked")
+	if got := s.ok("POST", "/api/search", map[string]string{"query": "taro@gmail.com bread"}); got["sent_query"] != "bread" || len(got["hits"].([]any)) != 1 {
+		t.Fatal(got)
+	}
 	if got := s.ok("POST", "/api/search", map[string]string{"query": "bread"}); len(got["hits"].([]any)) != 1 {
 		t.Fatal(got)
 	}

@@ -15,7 +15,7 @@ import (
 	"github.com/chinng-inta/flooding-web-search/internal/queryguard"
 )
 
-const protectUsage = "使い方: fws protect list|add|remove|allow|deny|check [-config 設定ファイル]"
+const protectUsage = "使い方: fws protect list|add|remove|allow|deny|found|check [-config 設定ファイル]"
 
 // protectは、稼働中のfwsdの「守る語」を見たり、変えたりする。
 // 語は標準入力からも渡せる。引数に書くと、シェルの履歴に残るため。
@@ -35,6 +35,8 @@ func protect(f *flag.FlagSet, args []string) error {
 		text = f.String("word", "", "外す語。-なら標準入力から読む")
 	case "allow", "deny":
 		text = f.String("kind", "", "書式から見分ける種類。種類はfws protect listで分かる")
+	case "found":
+		text = f.String("set", "", "書式で見つけたときの動き。remove（取り除いて検索）かstop（検索を止める）")
 	case "check":
 		text = f.String("q", "", "送らずに調べる検索語。-なら標準入力から読む")
 	default:
@@ -60,7 +62,7 @@ func protect(f *flag.FlagSet, args []string) error {
 			value = string(raw)
 		}
 		if value = strings.TrimSpace(value); value == "" {
-			return fmt.Errorf("対象の語か種類が空です")
+			return fmt.Errorf("対象の語か種類か動きが空です")
 		}
 	}
 	const path = "/v1/admin/query-guard"
@@ -86,7 +88,7 @@ func protect(f *flag.FlagSet, args []string) error {
 		for _, p := range queryguard.Patterns {
 			kinds[p.Kind] = !slices.Contains(s.Allow, p.Kind)
 		}
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"words": s.Words, "block_kinds": kinds})
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"words": s.Words, "kinds": kinds, "found": map[bool]string{false: "remove", true: "stop"}[s.Stop]})
 	case "add":
 		w := queryguard.Word{Word: value, Action: queryguard.ActionBlock}
 		f.Visit(func(x *flag.Flag) {
@@ -100,6 +102,11 @@ func protect(f *flag.FlagSet, args []string) error {
 		if s.Words = slices.DeleteFunc(s.Words, func(o queryguard.Word) bool { return o.Word == value }); len(s.Words) == n {
 			return fmt.Errorf("その語は登録されていません")
 		}
+	case "found":
+		if value != "remove" && value != "stop" {
+			return fmt.Errorf("-setはremoveかstopです")
+		}
+		s.Stop = value == "stop"
 	case "allow":
 		s.Allow = append(s.Allow, value)
 	case "deny":

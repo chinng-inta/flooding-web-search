@@ -154,6 +154,8 @@ const (
 	MaxQueryGuardWords     = 1000
 	MaxQueryGuardWordBytes = 256
 	MaxQueryGuardFileBytes = 1 << 20
+	// 1つの検索語から取り除く回数。超えたら検索を止める。
+	MaxQueryGuardRemovals = 5
 )
 
 // 画面で変える設定と、再起動しない接続の切り替え（ADR-0021）。

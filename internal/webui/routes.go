@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/chinng-inta/flooding-web-search/internal/api"
 	"github.com/chinng-inta/flooding-web-search/internal/config"
 	"github.com/chinng-inta/flooding-web-search/internal/node"
 	"github.com/chinng-inta/flooding-web-search/internal/queryguard"
@@ -275,14 +274,6 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		s.replyGuard(w)
 	})
-	mux.HandleFunc("POST /api/guard/check", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Query string `json:"query"`
-		}
-		if read(w, r, &body) {
-			reply(w, api.CheckQuery(s.Guard, body.Query))
-		}
-	})
 	mux.HandleFunc("GET /api/categories", func(w http.ResponseWriter, r *http.Request) { reply(w, taxonomy.Load().Paths()) })
 	mux.HandleFunc("POST /api/search", s.search)
 	s.crawlerRoutes(mux, edit)
@@ -317,7 +308,7 @@ func (s *Server) replyGuard(w http.ResponseWriter) {
 	for _, p := range queryguard.Patterns {
 		kinds = append(kinds, p.Kind)
 	}
-	reply(w, map[string]any{"words": v.Words, "allow": v.Allow, "kinds": kinds})
+	reply(w, map[string]any{"words": v.Words, "allow": v.Allow, "stop": v.Stop, "kinds": kinds})
 }
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {

@@ -57,7 +57,7 @@ type searchOutput struct {
 	Hits        []Hit  `json:"hits"`
 	Partial     bool   `json:"partial" jsonschema:"trueなら一部のピアの結果が欠けている。間隔をあけて検索し直すと増えることがある"`
 	MissingHits int    `json:"missing_hits" jsonschema:"途中で失われたことが分かっている結果の件数"`
-	SentQuery   string `json:"sent_query,omitempty" jsonschema:"利用者が登録した守る語を置き換えたときに、実際に送った検索語"`
+	SentQuery   string `json:"sent_query,omitempty" jsonschema:"守る語を置き換えたか、個人情報らしい部分を取り除いたときに、実際に送った検索語"`
 }
 
 type category struct {

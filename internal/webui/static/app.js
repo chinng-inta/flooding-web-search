@@ -112,7 +112,7 @@ function linksPage() {
     list, notes,
     h('div', { class: 'row' }, save), line,
     h('p', { class: 'quiet' }, t('links.reach'))),
-  locked ? null : addPeer(draw), locked ? null : resetPanel(draw)];
+  locked ? null : addPeer(draw), locked ? null : resetPanel(() => { chosen.clear(); draw(); })];
 }
 
 function addPeer(draw) {
@@ -144,48 +144,48 @@ function resetPanel(draw) {
 }
 
 // ---- 検索 ----
+// 選べる言語。名前はブラウザーが持つ一覧から、表示言語で出す。
+function searchLanguages() {
+  const names = new Intl.DisplayNames([language(), 'en'], { type: 'language' });
+  const mine = language().split('-')[0];
+  return 'ar bn cs da de el en es fa fi fr he hi hu id it ja ko ms nb nl pl pt ro ru sv ta th tr uk ur vi zh'.split(' ')
+    .map((id) => [id, names.of(id)]).sort((a, b) => (b[0] === mine) - (a[0] === mine) || a[1].localeCompare(b[1], language()));
+}
+
 function searchPage() {
   const query = h('input', { type: 'search', autocomplete: 'off', maxlength: '1000' });
-  const lang = h('input', { placeholder: 'ja, en, …', autocomplete: 'off', maxlength: '40' });
+  const lang = h('select', {}, h('option', { value: '' }, t('search.anyLanguage')), ...searchLanguages().map(([id, name]) => h('option', { value: id }, name)));
   const category = h('select', {}, h('option', { value: '' }, t('search.anyCategory')));
   api('GET', '/api/categories').then((paths) => category.append(...paths.map((p) => h('option', { value: p }, p))), () => {});
-  const line = status(), preview = h('div', {}), results = h('div', {});
-  const review = button(t('search.review'), 'main', () => {});
-  review.type = 'submit';
-  const reset = () => { fill(preview); };
-  query.addEventListener('input', reset);
+  const line = status(), results = h('div', { 'aria-live': 'polite' });
+  const go = button(t('search.title'), 'main', () => {});
+  go.type = 'submit';
   const form = h('form', {}, field(t('search.query'), query, t('search.hint')),
     h('div', { class: 'pair' }, field(t('search.lang'), lang), field(t('search.category'), category)),
-    h('div', { class: 'row' }, review));
+    h('div', { class: 'row' }, go), h('p', { class: 'quiet' }, t(ui.state.connections ? 'search.goesTo' : 'search.localOnly')));
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const text = query.value.trim();
-    if (!text) return;
+    if (!text || go.disabled) return;
     fill(results);
-    busy(review, line, async () => {
-      const r = await api('POST', '/api/guard/check', { query: text });
-      if (query.value.trim() !== text) return '';
-      if (r.blocked) { fill(preview, blockedNote(r.kinds)); return ''; }
-      const sent = r.sent_query;
-      const send = button(t('search.send'), 'main', () => busy(send, line, async () => {
-        const out = await api('POST', '/api/search', { query: sent, lang: lang.value.trim(), category: category.value });
-        show(out);
-        return '';
-      }));
-      fill(preview, h('div', { class: 'sent' }, h('span', { class: 'quiet' }, t('search.willSend')), h('strong', {}, sent),
-        r.replaced ? h('p', {}, t('search.replaced')) : null,
-        h('p', { class: 'quiet' }, t(ui.state.connections ? 'search.goesTo' : 'search.localOnly')), h('div', { class: 'row' }, send)));
-      send.focus();
+    busy(go, line, async () => {
+      try {
+        show(await api('POST', '/api/search', { query: text, lang: lang.value, category: category.value }));
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== 'query_blocked' || !e.body.kinds) throw e;
+        fill(results, blockedNote(e.body.kinds));
+      }
       return '';
     });
   });
   function show(out) {
     fill(results, h('section', {}, h('h2', {}, t('search.count', { n: number(out.hits.length) })),
+      out.sent_query ? h('div', { class: 'sent' }, h('span', { class: 'quiet' }, t('search.sent')), h('strong', {}, out.sent_query)) : null,
       out.partial ? h('p', { class: 'quiet' }, t('search.partial')) : null,
       out.hits.length === 0 ? h('p', {}, t('search.zero')) : null,
       h('ul', { class: 'list' }, ...out.hits.map(hit))));
   }
-  return [h('section', {}, h('h1', {}, t('search.title')), form, preview, line), results];
+  return [h('section', {}, h('h1', {}, t('search.title')), form, line), results];
 }
 
 const blockedNote = (kinds) => h('div', { class: 'notice' }, h('p', {}, t('search.blocked')),
@@ -233,23 +233,24 @@ function guardPanel() {
   const save = async (next) => { now = await api('PUT', '/api/guard', next); draw(); return t('common.saved'); };
   function draw() {
     const word = h('input', { autocomplete: 'off', maxlength: '80' }), to = h('input', { autocomplete: 'off', maxlength: '80' });
-    const action = h('select', {}, h('option', { value: 'block' }, t('guard.block')), h('option', { value: 'replace' }, t('guard.replace')));
+    const action = h('select', {}, h('option', { value: 'replace' }, t('guard.replace')), h('option', { value: 'block' }, t('guard.block')));
     const toField = field(t('guard.to'), to, t('guard.toHint'));
-    toField.hidden = true;
     action.addEventListener('change', () => { toField.hidden = action.value !== 'replace'; });
-    const add = button(t('guard.add'), 'main', () => busy(add, line, () => save({ words: [...now.words, { word: word.value, action: action.value, replace: action.value === 'replace' ? to.value : '' }], allow: now.allow })));
+    const add = button(t('guard.add'), 'main', () => busy(add, line, () => save({ words: [...now.words, { word: word.value, action: action.value, replace: action.value === 'replace' ? to.value : '' }], allow: now.allow, stop: now.stop })));
+    const found = h('select', {}, h('option', { value: '' }, t('guard.strip')), h('option', { value: 'stop', selected: now.stop }, t('guard.block')));
+    found.addEventListener('change', () => busy(found, line, () => save({ words: now.words, allow: now.allow, stop: found.value === 'stop' })));
     fill(body,
       now.words.length ? h('ul', { class: 'list' }, ...now.words.map((w, i) => {
-        const drop = button(t('guard.remove'), 'plain', () => busy(drop, line, () => save({ words: now.words.filter((_, j) => j !== i), allow: now.allow })));
+        const drop = button(t('guard.remove'), 'plain', () => busy(drop, line, () => save({ words: now.words.filter((_, j) => j !== i), allow: now.allow, stop: now.stop })));
         drop.setAttribute('aria-label', `${t('guard.remove')}: ${w.word}`);
         const what = w.action === 'block' ? t('guard.isBlocked') : w.replace ? t('guard.isReplaced', { to: w.replace }) : t('guard.isRemoved');
         return h('li', { class: 'peer' }, h('label', {}, h('strong', { class: 'addr' }, w.word), h('span', { class: 'hint addr' }, what)), drop);
       })) : h('p', {}, t('guard.empty')),
       h('div', { class: 'pair' }, field(t('guard.word'), word), field(t('guard.action'), action)), toField, h('div', { class: 'row' }, add),
-      h('h3', {}, t('guard.kinds')), h('p', { class: 'quiet' }, t('guard.kindsAbout')),
+      h('h3', {}, t('guard.kinds')), h('p', { class: 'quiet' }, t('guard.kindsAbout')), field(t('guard.action'), found),
       ...now.kinds.map((k) => {
         const box = check(t(`kind.${k}`), !now.allow.includes(k), () => busy(box.input, line, async () => {
-          try { return await save({ words: now.words, allow: now.kinds.filter((x) => (x === k ? !box.input.checked : now.allow.includes(x))) }); } catch (e) { box.input.checked = !box.input.checked; throw e; }
+          try { return await save({ words: now.words, allow: now.kinds.filter((x) => (x === k ? !box.input.checked : now.allow.includes(x))), stop: now.stop }); } catch (e) { box.input.checked = !box.input.checked; throw e; }
         }));
         return box;
       }),
@@ -352,7 +353,10 @@ function crawlerPanel(locked) {
     const handling = h('select', {}, option('check', t('crawl.byHand'), s.auto_ingest ? 'auto' : 'check'), option('auto', t('crawl.auto'), s.auto_ingest ? 'auto' : 'check'));
     const daily = check(t('crawl.daily'), !!s.scheduled, () => {});
     const at = h('input', { type: 'time', value: s.daily_at || '04:00' });
-    const zone = s.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    // 時刻は、このPCの時間帯かUTCで決める。前に別の時間帯で保存していれば、それも残す。
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const zones = [...new Set([here, 'UTC', s.time_zone || here])];
+    const zone = h('select', {}, ...zones.map((z) => option(z, z === here ? t('crawl.zoneSystem', { zone: z }) : z, s.time_zone || here)));
     const classify = h('div', {}), web = h('div', {}), ask = h('div', {});
 
     let filled = false;
@@ -389,7 +393,7 @@ function crawlerPanel(locked) {
     const collect = () => ({
       mode: mode.value, seeds: words(seeds.value), wikipedia: mode.value === 'web' ? words(wikipedia.value) : [], exclude: mode.value === 'web' ? words(exclude.value) : [],
       limit: Math.trunc(Number(limit.value)) || 0, agent: agent.value.trim(), provider: provider.value, model: provider.value === 'none' ? '' : model.value.trim(), threshold: Number(threshold.value) || 0,
-      auto_ingest: handling.value === 'auto', scheduled: daily.input.checked, daily_at: at.value, time_zone: zone,
+      auto_ingest: handling.value === 'auto', scheduled: daily.input.checked, daily_at: at.value, time_zone: zone.value,
     });
     const store = (confirm) => async () => {
       try {
@@ -416,7 +420,7 @@ function crawlerPanel(locked) {
       h('div', { class: 'pair' }, field(t('crawl.limit'), limit), field(t('crawl.handling'), handling)),
       field(t('crawl.agent'), agent, t('crawl.agentHint')),
       field(t('classify.title'), provider), classify,
-      daily, field(t('crawl.at', { zone }), at), ask,
+      daily, h('div', { class: 'pair' }, field(t('crawl.at'), at), field(t('crawl.zone'), zone)), ask,
       h('div', { class: 'row' }, save, run), h('p', { class: 'quiet' }, t('crawl.runHint')), line,
       locked ? null : h('details', {}, h('summary', {}, t('import.title')), field(t('import.label'), file, t('import.hint')), h('div', { class: 'row' }, load)));
     toggle();

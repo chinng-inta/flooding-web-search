@@ -22,7 +22,7 @@ func with(t *testing.T, s Settings) *Guard {
 }
 
 func TestPatterns(t *testing.T) {
-	g, _ := Open(filepath.Join(t.TempDir(), "none.json"))
+	g := with(t, Settings{Stop: true})
 	for text, kind := range map[string]string{
 		"taro@example.com 評判":                   "email",
 		"ｔａｒｏ＠ｅｘａｍｐｌｅ．ｃｏｍ":                      "email",
@@ -58,6 +58,39 @@ func TestPatterns(t *testing.T) {
 		if r, e := g.Apply(text); e != nil || r.Text != text || r.Replaced {
 			t.Errorf("%q: %v %v", text, r, e)
 		}
+	}
+}
+
+// 書式で見つけたものは、既定では取り除いて送る。断片を残さない。
+func TestRemovesPatterns(t *testing.T) {
+	g := with(t, Settings{Words: []Word{{"山田太郎", ActionReplace, "人名"}, {"社外秘", ActionBlock, ""}}})
+	for in, want := range map[string]string{
+		"taro@example.com 評判":                       "評判",
+		"パン taro@example.com 作り方 jiro@example.org":  "パン 作り方",
+		"担当090-1234-5678の評判":                        "担当 の評判",
+		"会社 03 1234 5678 評判":                        "会社 評判",
+		"電話 +81 90 1234 5678 9 誰":                   "電話 誰",
+		"card 4111 1111 1111 1111 declined":         "card declined",
+		"nginx 192.168.10.23:8080 つながらない":           "nginx つながらない",
+		"login error password=correct horse staple": "login error",
+		"ｅｒｒｏｒ sk-" + strings.Repeat("aB3", 9):      "ｅｒｒｏｒ",
+		`not found C:\Users\taro tanaka\app.log`:    "not found",
+		"山田太郎 taro@example.com 評判":                  "人名 評判",
+	} {
+		r, e := g.Apply(in)
+		if e != nil || r.Text != want || !r.Replaced || len(r.Removed) == 0 {
+			t.Errorf("%q: %+v %v、期待は%q", in, r, e, want)
+		}
+	}
+	for _, in := range []string{"taro@example.com", "社外秘 taro@example.com", "password=hunter22", strings.Repeat("a@example.com x ", 20)} {
+		if r, e := g.Apply(in); e == nil {
+			t.Errorf("%q: 止めない %+v", in, r)
+		}
+	}
+	_, _, e := g.Protect("天気", "taro@example.com ja")
+	var b *Blocked
+	if !errors.As(e, &b) || !slices.Equal(b.Kinds, []string{"email"}) {
+		t.Error("絞り込みの個人情報を止めない", e)
 	}
 }
 
@@ -145,7 +178,7 @@ func FuzzApply(f *testing.F) {
 	g, _ := Open("/nonexistent/g.json")
 	_, list, _ := prepare(Settings{Words: []Word{{"山田太郎", ActionReplace, "人名"}, {"ann", ActionReplace, ""}}})
 	g.list = list
-	for _, s := range []string{"山田 太郎", "ﾔﾏﾀﾞ㍿ann", "\xff山田\u0301太郎"} {
+	for _, s := range []string{"山田 太郎", "ﾔﾏﾀﾞ㍿ann", "\xff山田\u0301太郎", "a@b.co 090-1234-5678 x", "password: abcd efgh"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

@@ -77,7 +77,7 @@ curl -G 'http://127.0.0.1:8080/v1/search' --data-urlencode 'q=分散 検索' -d 
 | HTTP | `code` | 対応 |
 |---|---|---|
 | 400 | `invalid_request` | 条件を直す |
-| 422 | `query_blocked` | [検索語の保護](privacy.md#送る前に止める置き換える)で、送らずに止めた。一般的な語に変える |
+| 422 | `query_blocked` | [検索語の保護](privacy.md#送る前に止める置き換える)で、送らずに止めた。一般的な語に変える。取り除いて検索できたときは200で、送った語を`sent_query`に入れる |
 | 429 | `busy` | 数秒待ってやり直す |
 | 503 | `shutting_down` | ピアを起動し直す |
 
