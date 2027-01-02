@@ -85,29 +85,32 @@ func urls(recs []record.Record) []string {
 
 // adminは稼働中のfwsdへ、合言葉を付けて依頼する。bodyがnilなら読み出しだけを行う。
 func admin(c config.Config, path, kind string, body []byte) error {
-	token, e := api.ReadToken(c.AdminTokenPath())
-	if e != nil {
-		return fmt.Errorf("管理用の合言葉を読めません。fwsdが稼働中で、同じ設定ファイルと利用者で実行しているか確認してください: %w", e)
-	}
-	endpoint := "http://" + c.APIListen
-	h, e := client(endpoint)
-	if e != nil {
-		return e
-	}
-	h.Timeout = config.AdminTimeout
 	method := http.MethodPost
 	if body == nil {
 		method = http.MethodGet
 	}
+	return show(adminDo(c, method, path, kind, body))
+}
+func adminDo(c config.Config, method, path, kind string, body []byte) (*http.Response, error) {
+	token, e := api.ReadToken(c.AdminTokenPath())
+	if e != nil {
+		return nil, fmt.Errorf("管理用の合言葉を読めません。fwsdが稼働中で、同じ設定ファイルと利用者で実行しているか確認してください: %w", e)
+	}
+	endpoint := "http://" + c.APIListen
+	h, e := client(endpoint)
+	if e != nil {
+		return nil, e
+	}
+	h.Timeout = config.AdminTimeout
 	req, e := http.NewRequest(method, endpoint+path, bytes.NewReader(body))
 	if e != nil {
-		return e
+		return nil, e
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if kind != "" {
 		req.Header.Set("Content-Type", kind)
 	}
-	return show(h.Do(req))
+	return h.Do(req)
 }
 
 // crawlは、書き出しながら巡回し、サイトごとの結果を標準エラー出力に出す。途中で止まっても、書き出した分は残る。
@@ -167,7 +170,7 @@ func crawl(path, out string) error {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("使い方: fws crawl|ingest|delete|search|mcp|keygen|dictionary|status|health|metrics|version")
+		return fmt.Errorf("使い方: fws crawl|ingest|delete|search|protect|mcp|keygen|dictionary|status|health|metrics|version")
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -319,6 +322,8 @@ func run(args []string) error {
 			v.Set("category", *category)
 		}
 		return get(*endpoint, "/v1/search?"+v.Encode())
+	case "protect":
+		return protect(f, args[1:])
 	case "mcp":
 		endpoint := f.String("api", "http://127.0.0.1:8080", "ローカルAPI")
 		if e := f.Parse(args[1:]); e != nil {

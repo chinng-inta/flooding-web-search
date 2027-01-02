@@ -1,0 +1,184 @@
+package queryguard
+
+import (
+	"net/netip"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Patternは、書式から見分ける種類。
+type Pattern struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+	match func(string) bool
+}
+
+// Patternsは画面と文書に並べる順。名前や住所は書式で見分けられないので、守る語に登録してもらう。
+var Patterns = []Pattern{
+	{"email", "メールアドレスらしい文字列", emailPattern.MatchString},
+	{"phone", "電話番号らしい数字", isPhone},
+	{"card", "カード番号らしい数字", isCard},
+	{"my_number", "マイナンバーらしい数字", isMyNumber},
+	{"secret", "パスワードやAPIキーらしい文字列", isSecret},
+	{"internal", "内部のアドレスやホスト名らしい文字列", isInternal},
+	{"user_path", "利用者名を含むファイルの場所", isUserPath},
+}
+
+// Labelは種類の呼び名を返す。
+func Label(kind string) string {
+	for _, p := range Patterns {
+		if p.Kind == kind {
+			return p.Label
+		}
+	}
+	return "守る語に登録した語"
+}
+
+// dashesは、数字の区切りに使われる横線をそろえる。「ー」は数字の間にあるときだけ直す。
+var dashes = strings.NewReplacer("‐", "-", "‑", "-", "‒", "-", "–", "-", "—", "-", "―", "-", "−", "-")
+var longDash = regexp.MustCompile(`([0-9])ー([0-9])`)
+
+func detect(f folded, allow []string) []string {
+	s := dashes.Replace(string(f.runes))
+	// 重なる一致は1回で直らないので、2回行う。
+	s = longDash.ReplaceAllString(longDash.ReplaceAllString(s, "$1-$2"), "$1-$2")
+	var out []string
+	for _, p := range Patterns {
+		if !slices.Contains(allow, p.Kind) && p.match(s) {
+			out = append(out, p.Kind)
+		}
+	}
+	return out
+}
+
+// 以下は、foldで小文字にそろえた文を受け取る。
+var (
+	emailPattern = regexp.MustCompile(`[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+`)
+	// 国内の番号は区切りの有無を問わず10〜11桁。国番号つきは「+」で始まるものだけを見る。
+	phonePattern = regexp.MustCompile(`(?:^|[^0-9.])(0[0-9]{1,4}[- ()]{1,2}[0-9]{1,4}[- ()]{1,2}[0-9]{3,4}|0[0-9]{9,10}|\+[1-9][0-9 ()-]{8,18}[0-9])(?:$|[^0-9])`)
+	digitRun     = regexp.MustCompile(`[0-9]+(?:[ -][0-9]+)*`)
+	tokenPattern = regexp.MustCompile(`(?:^|[^a-z0-9])(?:sk-[a-z0-9_-]{20,}|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|glpat-[a-z0-9_-]{16,}|a[ks]ia[0-9a-z]{16}|aiza[0-9a-z_-]{30,}|xox[abprs]-[a-z0-9-]{10,}|eyj[a-z0-9_-]{8,}\.eyj[a-z0-9_-]{8,}|jev_[a-z0-9]{20,})|-----begin [a-z ]*private key`)
+	assigned     = regexp.MustCompile(`(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|token|ぱすわあど|ぱすわーど|暗証番号)["']?\s*[=:]\s*["']?[^\s"']{4,}`)
+	urlUser      = regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^\s/@:]*:[^\s/@]+@`)
+	urlSecret    = regexp.MustCompile(`[?&](?:sig|signature|code|auth|session|sessionid)=[^\s&]{8,}`)
+	address      = regexp.MustCompile(`[0-9]{1,3}(?:\.[0-9]{1,3}){3}`)
+	internalHost = regexp.MustCompile(`(?:^|[^a-z0-9.-])((?:[a-z0-9-]+\.)+(?:internal|corp|lan|intranet|local|localdomain|home\.arpa))(?:$|[^a-z0-9.-])`)
+	userPath     = regexp.MustCompile(`(?:[a-z]:[\\/]users[\\/]|/home/|/users/)([a-z0-9._-]+)`)
+)
+
+func digits(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, s)
+}
+
+func isPhone(s string) bool {
+	for len(s) > 0 {
+		m := phonePattern.FindStringSubmatchIndex(s)
+		if m == nil {
+			return false
+		}
+		found := s[m[2]:m[3]]
+		n := len(digits(found))
+		if found[0] == '+' && n >= 9 && n <= 15 || found[0] == '0' && (n == 10 || n == 11) {
+			return true
+		}
+		s = s[m[2]+1:]
+	}
+	return false
+}
+
+func isCard(s string) bool {
+	for _, run := range digitRun.FindAllString(s, -1) {
+		d := digits(run)
+		ok := len(d) == 16 && strings.ContainsRune("23456", rune(d[0])) ||
+			len(d) == 15 && (strings.HasPrefix(d, "34") || strings.HasPrefix(d, "37")) ||
+			len(d) == 14 && (strings.HasPrefix(d, "30") || strings.HasPrefix(d, "36") || strings.HasPrefix(d, "38"))
+		if ok && luhn(d) {
+			return true
+		}
+	}
+	return false
+}
+
+func luhn(d string) bool {
+	sum := 0
+	for i := range len(d) {
+		n := int(d[len(d)-1-i] - '0')
+		if i%2 == 1 {
+			if n *= 2; n > 9 {
+				n -= 9
+			}
+		}
+		sum += n
+	}
+	return sum%10 == 0
+}
+
+// isMyNumberは、12桁のうち検査用の数字まで合うものだけを見る。
+func isMyNumber(s string) bool {
+	for _, run := range digitRun.FindAllString(s, -1) {
+		d := digits(run)
+		if len(d) != 12 {
+			continue
+		}
+		sum := 0
+		for i := 1; i <= 11; i++ {
+			weight := i + 1
+			if i > 6 {
+				weight = i - 5
+			}
+			sum += int(d[11-i]-'0') * weight
+		}
+		check := 11 - sum%11
+		if check > 9 {
+			check = 0
+		}
+		if check == int(d[11]-'0') {
+			return true
+		}
+	}
+	return false
+}
+
+func isSecret(s string) bool {
+	return tokenPattern.MatchString(s) || assigned.MatchString(s) || urlUser.MatchString(s) || urlSecret.MatchString(s)
+}
+
+// 説明書に広く載っている名前は、調べものに使うので止めない。
+var publicHosts = []string{"metadata.google.internal", "host.docker.internal", "gateway.docker.internal", "svc.cluster.local", "cluster.local", "localhost.localdomain", "raspberrypi.local"}
+
+func isInternal(s string) bool {
+	for _, a := range address.FindAllString(s, -1) {
+		ip, e := netip.ParseAddr(a)
+		if e != nil || !ip.IsPrivate() {
+			continue
+		}
+		b := ip.As4()
+		// ルーターの初期値や網の表記として広く使われるものは止めない。
+		if b[3] != 0 && b[3] != 1 && b[3] != 254 && b[3] != 255 {
+			return true
+		}
+	}
+	for _, m := range internalHost.FindAllStringSubmatch(s, -1) {
+		if !slices.Contains(publicHosts, m[1]) && !strings.HasSuffix(m[1], ".svc.cluster.local") {
+			return true
+		}
+	}
+	return false
+}
+
+var publicUsers = []string{"user", "username", "users", "you", "yourname", "your-name", "me", "root", "runner", "ubuntu", "pi", "public", "default", "linuxbrew", "node", "shared", "name", "..."}
+
+func isUserPath(s string) bool {
+	for _, m := range userPath.FindAllStringSubmatch(s, -1) {
+		if !slices.Contains(publicUsers, m[1]) {
+			return true
+		}
+	}
+	return false
+}

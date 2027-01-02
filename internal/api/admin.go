@@ -36,6 +36,9 @@ func admin(mux *http.ServeMux, n *node.Node, o Options) {
 			h(w, r)
 		}
 	}
+	if o.Guard != nil {
+		guard(mux, o.Guard, protect)
+	}
 	started := time.Now().UTC()
 	mux.HandleFunc("GET /v1/admin/status", protect(func(w http.ResponseWriter, r *http.Request) {
 		reasons := notReady(r.Context(), n, o)

@@ -18,6 +18,7 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/prometheus/client_golang/prometheus"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -63,6 +64,13 @@ type Node struct {
 	// 除外リスト。設定しなければnilで、何も外さない。
 	exclusion *exclusion.List
 	excluded  *prometheus.CounterVec
+	// Guardは、自分の検索語を送る前に調べる（ADR-0020）。起動前にだけ設定する。nilなら何もしない。
+	Guard QueryGuard
+}
+
+// QueryGuardは、検索語を送る前に、止めるか置き換える。
+type QueryGuard interface {
+	Protect(text string, fixed ...string) (sent string, replaced bool, err error)
 }
 type bucket struct {
 	violations int
@@ -111,11 +119,13 @@ type Options struct {
 	Filters    index.Filters
 }
 type Response struct {
-	QueryID  string      `json:"query_id"`
-	Hits     []merge.Hit `json:"hits"`
-	Partial  bool        `json:"partial"`
-	Complete bool        `json:"complete"`
-	Coverage string      `json:"coverage"`
+	QueryID string `json:"query_id"`
+	// SentQueryは、守る語を置き換えたときに、実際に送った検索語。
+	SentQuery string      `json:"sent_query,omitempty"`
+	Hits      []merge.Hit `json:"hits"`
+	Partial   bool        `json:"partial"`
+	Complete  bool        `json:"complete"`
+	Coverage  string      `json:"coverage"`
 	// MissingHitsは、出所ピアの署名した目録にあるのに届かなかった結果の件数。
 	MissingHits int            `json:"missing_hits"`
 	ElapsedMS   int64          `json:"elapsed_ms"`
@@ -893,6 +903,19 @@ func (n *Node) Search(ctx context.Context, text string, o Options) (Response, er
 	if e := q.ValidateQuery(); e != nil {
 		return Response{}, e
 	}
+	sentQuery := ""
+	if n.Guard != nil {
+		sent, replaced, e := n.Guard.Protect(text, slices.Concat(o.Filters.Lang, o.Filters.Categories)...)
+		if e != nil {
+			return Response{}, e
+		}
+		if replaced {
+			q.Q, sentQuery = sent, sent
+			if e := q.ValidateQuery(); e != nil {
+				return Response{}, e
+			}
+		}
+	}
 	n.mu.Lock()
 	n.cleanup(start)
 	if n.stoppingLocked() {
@@ -922,7 +945,7 @@ func (n *Node) Search(ctx context.Context, text string, o Options) (Response, er
 	n.mu.Unlock()
 	go n.run(j)
 	var batches []merge.Batch
-	resp := Response{QueryID: q.QueryID, Coverage: "bounded"}
+	resp := Response{QueryID: q.QueryID, SentQuery: sentQuery, Coverage: "bounded"}
 	consume := func(m protocol.Message) {
 		if m.Type == "result" {
 			hits := make([]index.Hit, len(m.Hits))

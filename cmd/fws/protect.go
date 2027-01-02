@@ -1,0 +1,113 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/chinng-inta/flooding-web-search/internal/config"
+	"github.com/chinng-inta/flooding-web-search/internal/queryguard"
+)
+
+const protectUsage = "使い方: fws protect list|add|remove|allow|deny|check [-config 設定ファイル]"
+
+// protectは、稼働中のfwsdの「守る語」を見たり、変えたりする。
+// 語は標準入力からも渡せる。引数に書くと、シェルの履歴に残るため。
+func protect(f *flag.FlagSet, args []string) error {
+	if len(args) == 0 {
+		return errors.New(protectUsage)
+	}
+	action := args[0]
+	cfg := f.String("config", "config.yaml", "設定ファイル")
+	var text, replace *string
+	switch action {
+	case "list":
+	case "add":
+		text = f.String("word", "", "守る語。-なら標準入力から読む")
+		replace = f.String("replace", "", "代わりに送る語。空にすると、取り除いて送る。指定しなければ、検索を止める")
+	case "remove":
+		text = f.String("word", "", "外す語。-なら標準入力から読む")
+	case "allow", "deny":
+		text = f.String("kind", "", "書式から見分ける種類。種類はfws protect listで分かる")
+	case "check":
+		text = f.String("q", "", "送らずに調べる検索語。-なら標準入力から読む")
+	default:
+		return errors.New(protectUsage)
+	}
+	if e := f.Parse(args[1:]); e != nil {
+		return e
+	}
+	if f.NArg() > 0 {
+		return errors.New(protectUsage)
+	}
+	c, e := config.Load(*cfg)
+	if e != nil {
+		return e
+	}
+	value := ""
+	if text != nil {
+		if value = *text; value == "-" {
+			raw, e := io.ReadAll(io.LimitReader(os.Stdin, config.MaxQueryTextBytes+1))
+			if e != nil {
+				return e
+			}
+			value = string(raw)
+		}
+		if value = strings.TrimSpace(value); value == "" {
+			return fmt.Errorf("対象の語か種類が空です")
+		}
+	}
+	const path = "/v1/admin/query-guard"
+	if action == "check" {
+		raw, _ := json.Marshal(map[string]string{"query": value})
+		return admin(c, path+"/check", "application/json", raw)
+	}
+	res, e := adminDo(c, http.MethodGet, path, "", nil)
+	if e != nil {
+		return e
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return show(res, nil)
+	}
+	var s queryguard.Settings
+	if e = json.NewDecoder(res.Body).Decode(&s); e != nil {
+		return e
+	}
+	switch action {
+	case "list":
+		kinds := map[string]bool{}
+		for _, p := range queryguard.Patterns {
+			kinds[p.Kind] = !slices.Contains(s.Allow, p.Kind)
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"words": s.Words, "block_kinds": kinds})
+	case "add":
+		w := queryguard.Word{Word: value, Action: queryguard.ActionBlock}
+		f.Visit(func(x *flag.Flag) {
+			if x.Name == "replace" {
+				w.Action, w.Replace = queryguard.ActionReplace, *replace
+			}
+		})
+		s.Words = append(slices.DeleteFunc(s.Words, func(o queryguard.Word) bool { return o.Word == value }), w)
+	case "remove":
+		n := len(s.Words)
+		if s.Words = slices.DeleteFunc(s.Words, func(o queryguard.Word) bool { return o.Word == value }); len(s.Words) == n {
+			return fmt.Errorf("その語は登録されていません")
+		}
+	case "allow":
+		s.Allow = append(s.Allow, value)
+	case "deny":
+		s.Allow = slices.DeleteFunc(s.Allow, func(k string) bool { return k == value })
+	}
+	raw, e := json.Marshal(s)
+	if e != nil {
+		return e
+	}
+	return show(adminDo(c, http.MethodPut, path, "application/json", raw))
+}

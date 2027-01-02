@@ -1,0 +1,160 @@
+package queryguard
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func with(t *testing.T, s Settings) *Guard {
+	t.Helper()
+	g, e := Open(filepath.Join(t.TempDir(), "g.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = g.Update(func(x *Settings) error { *x = s; return nil }); e != nil {
+		t.Fatal(e)
+	}
+	return g
+}
+
+func TestPatterns(t *testing.T) {
+	g, _ := Open(filepath.Join(t.TempDir(), "none.json"))
+	for text, kind := range map[string]string{
+		"taro@example.com 評判":                   "email",
+		"ｔａｒｏ＠ｅｘａｍｐｌｅ．ｃｏｍ":                      "email",
+		"090-1234-5678 誰":                       "phone",
+		"０９０ー１２３４ー５６７８":                         "phone",
+		"03(1234)5678":                          "phone",
+		"+81 90 1234 5678":                      "phone",
+		"09012345678":                           "phone",
+		"4111 1111 1111 1111":                   "card",
+		"1234 5678 9018":                        "my_number",
+		"sk-" + strings.Repeat("aB3", 9):        "secret",
+		"error AKIA" + "IOSFODNN7EXAMPLE":       "secret",
+		"password=hunter22 login":               "secret",
+		"パスワード：abc12345":                        "secret",
+		"https://u:pw@example.com/":             "secret",
+		"192.168.10.23 つながらない":                  "internal",
+		"wiki.example.corp 404":                 "internal",
+		`C:\Users\tanaka\app.log not found`:     "user_path",
+		"/home/tanaka/go/pkg permission denied": "user_path",
+		"ta\u200bro@example.com":                "email",
+	} {
+		_, e := g.Apply(text)
+		var b *Blocked
+		if !errors.As(e, &b) || !slices.Contains(b.Kinds, kind) {
+			t.Errorf("%q: %v、%sで止まらない", text, e, kind)
+		}
+	}
+	for _, text := range []string{
+		"天気 東京", "2026-12-31 23:59", "CVE-2026-12345", "1.2.3.4", "192.168.1.1 ログイン", "10.0.0.0/8", "ISBN 978-4-16-148410-0", "4901234567894",
+		"kubernetes.default.svc.cluster.local", "host.docker.internal", "パスワード 安全な作り方", "password manager", "/home/user/.bashrc", "npm @types/node", "0120", "RFC 6265 8.5", "0.1234567890",
+		"token bucket", "C++ std::vector", "東京 03 番号", "git@github",
+	} {
+		if r, e := g.Apply(text); e != nil || r.Text != text || r.Replaced {
+			t.Errorf("%q: %v %v", text, r, e)
+		}
+	}
+}
+
+func TestWords(t *testing.T) {
+	g := with(t, Settings{Words: []Word{
+		{"山田 太郎", ActionReplace, "人名"}, {"プロジェクト青空", ActionBlock, ""}, {"Ann", ActionReplace, ""}, {"山田", ActionReplace, "姓"},
+	}})
+	for in, want := range map[string]string{
+		"山田太郎 病院":           "人名 病院",
+		"山田　太郎さんの病院":        "人名さんの病院",
+		"山田・太郎と山田花子":        "人名と姓花子",
+		"annual ann report": "annual  report",
+		"ANN 評判":            "評判",
+		"planner":           "planner",
+	} {
+		if r, e := g.Apply(in); e != nil || r.Text != want {
+			t.Errorf("%q: %q %v、期待は%q", in, r.Text, e, want)
+		}
+	}
+	for _, in := range []string{"ぷろじぇくと青空 進捗", "ﾌﾟﾛｼﾞｪｸﾄ-青空", "プロ\u200bジェクト青空", "ann"} {
+		_, e := g.Apply(in)
+		var b *Blocked
+		if !errors.As(e, &b) || b.Kinds[0] != KindWord {
+			t.Errorf("%qを止めない: %v", in, e)
+		} else if strings.Contains(e.Error(), "青空") {
+			t.Error("エラーに守る語が含まれる")
+		}
+	}
+	if _, _, e := g.Protect("天気", "/山田太郎"); e == nil {
+		t.Error("絞り込みの守る語を止めない")
+	}
+	if sent, replaced, e := g.Protect("天気", "/Technology", "ja"); e != nil || replaced || sent != "天気" {
+		t.Error("普通の絞り込みを止める")
+	}
+}
+
+// 取り除いた結果、前後がつながって守る語になる場合は送らない。
+func TestReplacementCannotCreateWord(t *testing.T) {
+	g := with(t, Settings{Words: []Word{{"太郎次郎", ActionBlock, ""}, {"花子", ActionReplace, ""}}})
+	if _, e := g.Apply("太郎花子次郎"); e == nil {
+		t.Error("守る語がそのまま送られる")
+	}
+}
+
+func TestSettingsValidation(t *testing.T) {
+	g := with(t, Settings{Words: []Word{{"最初の語", ActionBlock, ""}}})
+	for _, s := range []Settings{
+		{Words: []Word{{"a", ActionBlock, ""}}}, {Words: []Word{{"社外秘", "", ""}}},
+		{Words: []Word{{"社外秘", ActionBlock, ""}, {"社 外 秘", ActionBlock, ""}}},
+		{Words: []Word{{"社外秘", ActionReplace, "これは社外秘"}}}, {Allow: []string{"nothing"}},
+	} {
+		if _, e := g.Update(func(x *Settings) error { *x = s; return nil }); e == nil {
+			t.Errorf("受け付けた: %+v", s)
+		}
+	}
+	if got := g.Settings().Words; len(got) != 1 || got[0].Word != "最初の語" {
+		t.Errorf("失敗した変更が残る: %+v", got)
+	}
+}
+
+func TestAllowAndReopen(t *testing.T) {
+	g := with(t, Settings{Words: []Word{{"社外秘", ActionBlock, ""}}, Allow: []string{"phone"}})
+	again, e := Open(g.path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e := again.Apply("0120-123-456"); e != nil {
+		t.Errorf("許した種類を止める: %v", e)
+	}
+	if _, e := again.Apply("社外秘"); e == nil {
+		t.Error("保存した語が効かない")
+	}
+	if i, e := os.Stat(g.path); e != nil || i.Mode().Perm()&0o077 != 0 {
+		t.Errorf("ほかの利用者が読める: %v %v", i.Mode(), e)
+	}
+	if e := os.WriteFile(g.path, []byte(`{"words":[`), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := Open(g.path); e == nil {
+		t.Error("壊れた一覧で起動する")
+	}
+}
+
+func FuzzApply(f *testing.F) {
+	g, _ := Open("/nonexistent/g.json")
+	_, list, _ := prepare(Settings{Words: []Word{{"山田太郎", ActionReplace, "人名"}, {"ann", ActionReplace, ""}}})
+	g.list = list
+	for _, s := range []string{"山田 太郎", "ﾔﾏﾀﾞ㍿ann", "\xff山田\u0301太郎"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		r, e := g.Apply(s)
+		if e != nil {
+			return
+		}
+		if again, e := g.Apply(r.Text); e != nil || again.Replaced {
+			t.Fatalf("送る語%qに守る語が残る", r.Text)
+		}
+	})
+}

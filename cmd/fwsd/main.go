@@ -23,6 +23,7 @@ import (
 	idx "github.com/chinng-inta/flooding-web-search/internal/index/bleve"
 	"github.com/chinng-inta/flooding-web-search/internal/mcpserver"
 	"github.com/chinng-inta/flooding-web-search/internal/node"
+	"github.com/chinng-inta/flooding-web-search/internal/queryguard"
 	"github.com/chinng-inta/flooding-web-search/internal/record"
 	"github.com/chinng-inta/flooding-web-search/internal/transport"
 	"github.com/chinng-inta/flooding-web-search/internal/transport/ws"
@@ -36,6 +37,10 @@ func run(stop context.Context, path string) error {
 		return e
 	}
 	excluded, e := exclusion.Open(c.Exclusion.ListFile)
+	if e != nil {
+		return e
+	}
+	protected, e := queryguard.Open(c.QueryGuardPath())
 	if e != nil {
 		return e
 	}
@@ -86,6 +91,7 @@ func run(stop context.Context, path string) error {
 	}
 	n := node.New(ctx, c, id, store)
 	n.Admission = list
+	n.Guard = protected
 	n.UseExclusion(excluded)
 	go excluded.Watch(ctx, config.ExclusionReloadInterval)
 	defer n.Close()
@@ -116,7 +122,7 @@ func run(stop context.Context, path string) error {
 		}
 	}()
 	errs := make(chan error, 2)
-	options := api.Options{NotReady: func() []string { return notReady(c, t) }}
+	options := api.Options{Guard: protected, NotReady: func() []string { return notReady(c, t) }}
 	options.Certificate = func() *api.Certificate {
 		s, ok := t.Certificate(false)
 		if !ok {

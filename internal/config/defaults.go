@@ -148,3 +148,10 @@ const (
 	MaxAdminBodyBytes = 32 << 20
 	AdminTimeout      = 5 * time.Minute
 )
+
+// 検索語の保護（ADR-0020）。
+const (
+	MaxQueryGuardWords     = 1000
+	MaxQueryGuardWordBytes = 256
+	MaxQueryGuardFileBytes = 1 << 20
+)

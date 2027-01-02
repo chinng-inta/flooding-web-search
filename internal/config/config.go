@@ -225,6 +225,11 @@ func (c Config) MCPTokenPath() string {
 	return filepath.Join(filepath.Dir(c.KeyPath), "mcp.token")
 }
 
+// QueryGuardPathは、検索語の保護で守る語の保存先。鍵と同じディレクトリに置く。
+func (c Config) QueryGuardPath() string {
+	return filepath.Join(filepath.Dir(c.KeyPath), "query-guard.json")
+}
+
 // DictionaryPathは日本語の辞書の保存先。既定では、書き込める場所である索引の隣に置く。
 func (c Config) DictionaryPath() string {
 	if c.DictionaryFile != "" {
