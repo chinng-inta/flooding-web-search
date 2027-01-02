@@ -30,7 +30,7 @@ func TestPeersAndReopen(t *testing.T) {
 	if got := s.Peers(s.Get()); len(got) != 2 || s.Serving(s.Get()) {
 		t.Fatal("差分がないのに変わる", got)
 	}
-	added, yes := Peer{"wss://c.test/ws", key(t), config.AuthTLS}, true
+	added, yes := Peer{URL: "wss://c.test/ws", PeerID: key(t), AuthMode: config.AuthTLS}, true
 	if _, e = s.Update(func(v *Settings) error {
 		v.RemovedPeers, v.AddedPeers, v.Serve = []string{"wss://a.test/ws"}, []Peer{added}, &yes
 		return nil
@@ -55,8 +55,8 @@ func TestPeersAndReopen(t *testing.T) {
 		t.Fatalf("公開ピアの接続先が変わる: %+v", got)
 	}
 	for _, bad := range [][]Peer{
-		{{"wss://d.test/ws", "", config.AuthTLS}}, {{"http://d.test/", key(t), config.AuthTLS}}, {{"ws://d.test/", key(t), config.AuthTLS}}, {{"wss://d.test/", key(t), ""}},
-		{{"wss://b.test/ws", key(t), config.AuthTLS}}, {{"wss://d.test/ws", c.Peers[1].PeerID, config.AuthTLS}}, {added, added},
+		{{URL: "wss://d.test/ws", PeerID: "", AuthMode: config.AuthTLS}}, {{URL: "http://d.test/", PeerID: key(t), AuthMode: config.AuthTLS}}, {{URL: "ws://d.test/", PeerID: key(t), AuthMode: config.AuthTLS}}, {{URL: "wss://d.test/", PeerID: key(t), AuthMode: ""}},
+		{{URL: "wss://b.test/ws", PeerID: key(t), AuthMode: config.AuthTLS}}, {{URL: "wss://d.test/ws", PeerID: c.Peers[1].PeerID, AuthMode: config.AuthTLS}}, {added, added},
 	} {
 		if _, e := s.Update(func(v *Settings) error { v.AddedPeers = bad; return nil }, nil); e == nil {
 			t.Errorf("受け付けた: %+v", bad)

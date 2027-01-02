@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -53,6 +54,13 @@ type Admin struct {
 type MCP struct {
 	Listen    string `yaml:"listen"`
 	TokenFile string `yaml:"token_file"`
+}
+
+// UIは、ブラウザーで開く画面。listenが空なら待ち受けない。
+type UI struct {
+	Listen string `yaml:"listen"`
+	// AllowNonLoopbackは、コンテナの中のように、外側でこのPCだけに絞っている場合に使う。
+	AllowNonLoopback bool `yaml:"allow_non_loopback"`
 }
 
 // Alertsは運用上の警告の扱い。webhook_urlが空なら外部へ何も送らない。
@@ -161,6 +169,7 @@ type Config struct {
 	Admin               Admin     `yaml:"admin"`
 	Exclusion           Exclusion `yaml:"exclusion"`
 	MCP                 MCP       `yaml:"mcp"`
+	UI                  UI        `yaml:"ui"`
 }
 
 func Defaults() Config {
@@ -223,6 +232,12 @@ func (c Config) MCPTokenPath() string {
 		return c.MCP.TokenFile
 	}
 	return filepath.Join(filepath.Dir(c.KeyPath), "mcp.token")
+}
+
+// CrawlerDirは画面から動かす巡回の作業場所、ClassifierKeyDirは分類サービスのAPIキーの保存先。
+func (c Config) CrawlerDir() string { return filepath.Join(filepath.Dir(c.KeyPath), "crawler") }
+func (c Config) ClassifierKeyDir() string {
+	return filepath.Join(filepath.Dir(c.KeyPath), "classifier-keys")
 }
 
 // QueryGuardPathは、検索語の保護で守る語の保存先。鍵と同じディレクトリに置く。
@@ -311,6 +326,18 @@ func (c Config) Validate() error {
 	if c.MCP.Listen != "" {
 		if _, _, e := net.SplitHostPort(c.MCP.Listen); e != nil {
 			return fmt.Errorf("mcp.listen: %w", e)
+		}
+	}
+	if c.UI.Listen != "" {
+		host, port, e := net.SplitHostPort(c.UI.Listen)
+		if e != nil {
+			return fmt.Errorf("ui.listen: %w", e)
+		}
+		if n, e := strconv.Atoi(port); e != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("ui.listenのポートは1〜65535の数字です")
+		}
+		if ip := net.ParseIP(host); !c.UI.AllowNonLoopback && (ip == nil || !ip.IsLoopback()) {
+			return fmt.Errorf("ui.listenはループバックIPに限定してください。コンテナの中で、外側をこのPCだけに絞っている場合はui.allow_non_loopbackを使います")
 		}
 	}
 	if c.Public {

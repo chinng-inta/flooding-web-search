@@ -114,7 +114,7 @@ func adminDo(c config.Config, method, path, kind string, body []byte) (*http.Res
 }
 
 // crawlは、書き出しながら巡回し、サイトごとの結果を標準エラー出力に出す。途中で止まっても、書き出した分は残る。
-func crawl(path, out string) error {
+func crawl(path, out string, attached bool) error {
 	c, e := crawler.Load(path)
 	if e != nil {
 		return e
@@ -136,6 +136,12 @@ func crawl(path, out string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if attached {
+		// 起動したfwsdが止まるか、中止を頼むと、標準入力が閉じる。
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		go func() { _, _ = io.Copy(io.Discard, os.Stdin); cancel() }()
+	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	if c.Web != nil {
@@ -177,13 +183,14 @@ func run(args []string) error {
 	case "crawl":
 		cfg := f.String("config", "crawl.yaml", "巡回の設定ファイル")
 		out := f.String("out", "", "書き出すJSONLファイル。-なら標準出力")
+		attached := f.Bool("until-stdin-closes", false, "標準入力が閉じたら止める。fwsdが使う")
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
 		if *out == "" {
 			return fmt.Errorf("-outは必須です")
 		}
-		return crawl(*cfg, *out)
+		return crawl(*cfg, *out, *attached)
 	case "ingest", "delete":
 		cfg := f.String("config", "config.yaml", "設定ファイル")
 		file := f.String("file", "", "JSONLファイル。-なら標準入力")

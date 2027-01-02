@@ -380,8 +380,23 @@ func (r *remote) once(ctx context.Context, body []byte) ([]byte, time.Duration, 
 		if json.Unmarshal(raw, &body) == nil && body.Error.Code == "safety" {
 			return nil, 0, errDeclined
 		}
-		return nil, 0, FatalError{fmt.Sprintf("%sが要求を受け付けません（HTTP %d）: %q", r.name, code, raw[:min(len(raw), 300)])}
+		return nil, 0, FatalError{fmt.Sprintf("%sが要求を受け付けません（HTTP %d）: %q", r.name, code, redact(raw, r.key))}
 	}
+}
+
+// redactは、応答の一部をエラーに載せるときに、鍵と同じ文字列を伏せる。
+func redact(raw []byte, key string) []byte {
+	raw = bytes.ReplaceAll(raw, []byte(key), []byte("***"))
+	return raw[:min(len(raw), 300)]
+}
+
+// Providersは、選べるサービスと既定のモデルを返す。
+func Providers() map[string]string {
+	out := map[string]string{}
+	for name, p := range providers {
+		out[name] = p.model
+	}
+	return out
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

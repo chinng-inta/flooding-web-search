@@ -1,0 +1,595 @@
+// Package crawljobは、画面で決めた巡回を、fws crawlを別のプロセスで動かして行う（ADR-0022）。
+// 巡回が壊れても止まっても、fwsdの検索には影響しない。
+package crawljob
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/chinng-inta/flooding-web-search/internal/atomicfile"
+	"github.com/chinng-inta/flooding-web-search/internal/classifier"
+	"github.com/chinng-inta/flooding-web-search/internal/config"
+	"github.com/chinng-inta/flooding-web-search/internal/record"
+	"github.com/chinng-inta/flooding-web-search/internal/settings"
+)
+
+var (
+	ErrRunning     = errors.New("巡回は、すでに動いています")
+	ErrNotSet      = errors.New("巡回の設定がありません")
+	ErrPendingFull = errors.New("確認待ちのページが多すぎます。先に確認してください")
+	ErrNoKey       = errors.New("分類サービスのAPIキーがありません")
+	ErrChanged     = errors.New("確認待ちの一覧が変わりました。もう一度確認してください")
+)
+
+// 結果の種類。
+const (
+	ResultOK          = "ok"
+	ResultFailed      = "failed"
+	ResultStopped     = "stopped"
+	ResultInterrupted = "interrupted" // fwsdが途中で止まった
+)
+
+// Runは1回の巡回の結果。
+type Run struct {
+	Started   time.Time      `json:"started_at"`
+	Finished  time.Time      `json:"finished_at,omitzero"`
+	Scheduled bool           `json:"scheduled"`
+	Result    string         `json:"result,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	Fetched   int            `json:"fetched"`
+	Records   int            `json:"records"`
+	Failed    int            `json:"failed"` // 取得をやめたサイトの数
+	Skipped   map[string]int `json:"skipped"`
+	Excluded  int            `json:"excluded"` // 除外リストで外した件数
+	Ingested  int            `json:"ingested"`
+}
+
+// savedは、再起動をまたいで覚える内容。
+type saved struct {
+	Last *Run `json:"last,omitempty"`
+	// Checkedは、ここまでの予定を済ませた時刻。これより後の予定を逃していたら、1回だけ動かす。
+	Checked time.Time `json:"checked_at,omitzero"`
+}
+
+// Ingestは除外リストを通して索引に入れ、入れた件数と外した件数を返す。
+type Ingest func(context.Context, []record.Record) (added, excluded int, err error)
+
+// Filterは除外リストに載るものを外す。
+type Filter func([]record.Record) (kept []record.Record, excluded int)
+
+type Runner struct {
+	Dir      string
+	Bin      string // fwsの場所
+	Keys     Keys
+	Settings func() settings.Crawler
+	Ingest   Ingest
+	Filter   Filter
+
+	mu      sync.Mutex // 以下を守る
+	state   saved
+	running *running
+	wake    chan struct{}
+	files   sync.Mutex // 確認待ちのファイルを守る
+}
+
+type running struct {
+	run     Run
+	stop    context.CancelFunc
+	stopped bool
+	done    chan struct{}
+}
+
+// Openは前回の記録を読む。途中で止まった巡回があれば、その結果も確認待ちに残す。
+func (r *Runner) Open() error {
+	r.wake = make(chan struct{}, 1)
+	// 巡回のプロセスは作業場所で動くので、場所を絶対パスで渡す。
+	for _, dir := range []*string{&r.Dir, &r.Keys.Dir} {
+		abs, e := filepath.Abs(*dir)
+		if e != nil {
+			return e
+		}
+		*dir = abs
+	}
+	raw, e := os.ReadFile(r.file("state.json"))
+	if errors.Is(e, fs.ErrNotExist) {
+		return nil
+	}
+	if e == nil {
+		e = json.Unmarshal(raw, &r.state)
+	}
+	if e != nil {
+		// 結果の表示と予定の記録だけなので、検索は止めずに作り直す。
+		slog.Warn("巡回の記録を読めないため、空で開始", "error", e, "peer_id", "", "query_id", "", "hops_remaining", 0)
+		r.state = saved{}
+		return nil
+	}
+	if l := r.state.Last; l != nil && l.Result == "" {
+		l.Result, l.Finished = ResultInterrupted, time.Now().UTC()
+		kept, excluded, e := r.absorb()
+		if e != nil {
+			return e
+		}
+		l.Records, l.Excluded = len(kept)+excluded, excluded
+		if e := r.addPending(kept); e != nil {
+			return e
+		}
+		return r.persist()
+	}
+	return nil
+}
+
+func (r *Runner) file(name string) string { return filepath.Join(r.Dir, name) }
+
+// persistはr.muを持つか、まだ共有していないときに呼ぶ。
+func (r *Runner) persist() error {
+	raw, e := json.Marshal(r.state)
+	if e != nil {
+		return e
+	}
+	return atomicfile.Write(r.file("state.json"), raw)
+}
+
+// Statusは今の状態を返す。currentは動いていなければnil。
+func (r *Runner) Status() (current, last *Run, next time.Time) {
+	s := r.Settings()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running != nil {
+		c := r.running.run
+		current = &c
+	}
+	if r.state.Last != nil && r.state.Last.Result != "" {
+		l := *r.state.Last
+		last = &l
+	}
+	if s.Scheduled {
+		next, _ = s.Next(r.checked())
+		if now := time.Now(); next.Before(now) {
+			next = now
+		}
+	}
+	return
+}
+
+func (r *Runner) checked() time.Time {
+	if r.state.Checked.IsZero() {
+		return time.Now()
+	}
+	return r.state.Checked
+}
+
+// Rescheduleは予定を変えたときに呼ぶ。変える前の時刻を、逃した予定として扱わない。
+func (r *Runner) Reschedule() {
+	r.mu.Lock()
+	r.state.Checked = time.Now().UTC()
+	if e := r.persist(); e != nil {
+		slog.Warn("巡回の記録の保存に失敗", "error", e, "peer_id", "", "query_id", "", "hops_remaining", 0)
+	}
+	r.mu.Unlock()
+	r.nudge()
+}
+
+func (r *Runner) nudge() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Loopはctxが終わるまで、毎日の予定を動かす。動いている巡回を止めてから戻る。
+func (r *Runner) Loop(ctx context.Context) {
+	for ctx.Err() == nil {
+		wait := config.CrawlCheckEvery // 時計の変更やPCの休止に気付けるよう、長くは待たない
+		if s := r.Settings(); s.Scheduled {
+			r.mu.Lock()
+			if r.state.Checked.IsZero() {
+				r.state.Checked = time.Now().UTC()
+				_ = r.persist()
+			}
+			next, e := s.Next(r.checked())
+			if now := time.Now(); e == nil && !next.After(now) {
+				r.state.Checked = now.UTC()
+				r.mu.Unlock()
+				if e := r.Start(ctx, true); e != nil && !errors.Is(e, ErrRunning) {
+					r.fail(e)
+				}
+				continue
+			} else if e == nil {
+				wait = min(wait, next.Sub(now))
+			}
+			r.mu.Unlock()
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+		case <-r.wake:
+		case <-t.C:
+		}
+		t.Stop()
+	}
+	r.Stop()
+	r.Wait()
+}
+
+// failは、予定の巡回を始められなかったことを残す。
+func (r *Runner) fail(e error) {
+	now := time.Now().UTC()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.state.Last = &Run{Started: now, Finished: now, Scheduled: true, Result: ResultFailed, Error: e.Error(), Skipped: map[string]int{}}
+	_ = r.persist()
+	slog.Warn("予定の巡回を始められない", "error", e, "peer_id", "", "query_id", "", "hops_remaining", 0)
+}
+
+// Startは巡回を1つ始め、終わりを待たずに戻る。ctxが終わると巡回も止まる。
+func (r *Runner) Start(ctx context.Context, scheduled bool) error {
+	s := r.Settings()
+	if !s.Configured() {
+		return ErrNotSet
+	}
+	if s.Provider != "" && s.Provider != "none" && r.Keys.Source(s.Provider) == KeyNone {
+		return ErrNoKey
+	}
+	c, e := s.Config(r.file("web.db"), r.Keys.Path(s.Provider))
+	if e != nil {
+		return e
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running != nil {
+		return ErrRunning
+	}
+	if !s.AutoIngest {
+		pending, e := r.Pending()
+		if e != nil {
+			return e
+		}
+		if len(pending) >= config.MaxPendingRecords {
+			return ErrPendingFull
+		}
+	}
+	raw, e := yaml.Marshal(c)
+	if e != nil {
+		return e
+	}
+	if e = atomicfile.Write(r.file("crawl.yaml"), raw); e != nil {
+		return e
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	job := &running{run: Run{Started: time.Now().UTC(), Scheduled: scheduled, Skipped: map[string]int{}}, stop: cancel, done: make(chan struct{})}
+	started := job.run
+	r.state.Last = &started
+	if e = r.persist(); e != nil {
+		cancel()
+		return e
+	}
+	r.running = job
+	go func() {
+		defer close(job.done)
+		defer cancel()
+		run, crawlErr := r.execute(runCtx, s, job.run)
+		// 途中で止めても、それまでに集めた分は残す。
+		kept, excluded, e := r.absorb()
+		if e == nil {
+			run.Excluded = excluded
+			if s.AutoIngest && len(kept) > 0 {
+				var more int
+				run.Ingested, more, e = r.Ingest(context.WithoutCancel(ctx), kept)
+				run.Excluded += more
+				if e != nil {
+					e = errors.Join(e, r.addPending(kept)) // 入れられなかった分は、確認待ちに残す
+				} else {
+					e = r.addPending(nil)
+				}
+			} else {
+				e = r.addPending(kept)
+			}
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		run.Finished, run.Result = time.Now().UTC(), ResultOK
+		switch {
+		case job.stopped || ctx.Err() != nil:
+			run.Result = ResultStopped
+		case crawlErr != nil:
+			run.Result, run.Error = ResultFailed, crawlErr.Error()
+		}
+		if e != nil {
+			run.Result, run.Error = ResultFailed, e.Error()
+		}
+		r.state.Last, r.running = &run, nil
+		if e := r.persist(); e != nil {
+			slog.Warn("巡回の記録の保存に失敗", "error", e, "peer_id", "", "query_id", "", "hops_remaining", 0)
+		}
+		slog.Info("巡回を終了", "result", run.Result, "fetched", run.Fetched, "records", run.Records, "excluded", run.Excluded, "ingested", run.Ingested, "error", run.Error, "peer_id", "", "query_id", "", "hops_remaining", 0)
+	}()
+	return nil
+}
+
+// Stopは動いている巡回に中止を頼む。
+func (r *Runner) Stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running != nil {
+		r.running.stopped = true
+		r.running.stop()
+	}
+}
+
+// Waitは動いている巡回が終わるまで待つ。
+func (r *Runner) Wait() {
+	r.mu.Lock()
+	job := r.running
+	r.mu.Unlock()
+	if job != nil {
+		<-job.done
+	}
+}
+
+// FindBinaryは、fwsdと同じ場所か、PATHにあるfwsを返す。
+func FindBinary() string {
+	name := "fws"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if self, e := os.Executable(); e == nil {
+		path := filepath.Join(filepath.Dir(self), name)
+		if _, e := os.Stat(path); e == nil {
+			return path
+		}
+	}
+	return name
+}
+
+// environmentは、巡回に要る変数だけを渡す。使わないサービスの鍵は渡さない。
+func environment(provider string) []string {
+	out := []string{}
+	for _, pair := range os.Environ() {
+		name, _, _ := strings.Cut(pair, "=")
+		switch strings.ToUpper(name) {
+		case "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "USERPROFILE", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY":
+			out = append(out, pair)
+		default:
+			if name == classifier.KeyEnv(provider) && name != "" {
+				out = append(out, pair)
+			}
+		}
+	}
+	return out
+}
+
+func (r *Runner) execute(ctx context.Context, s settings.Crawler, run Run) (Run, error) {
+	cmd := exec.Command(r.Bin, "crawl", "-config", r.file("crawl.yaml"), "-out", r.file("output.jsonl"), "-until-stdin-closes")
+	cmd.Env, cmd.Dir = environment(s.Provider), r.Dir
+	stdin, e := cmd.StdinPipe()
+	if e != nil {
+		return run, e
+	}
+	stderr := &tail{limit: 256 << 10}
+	cmd.Stderr = stderr
+	if e = cmd.Start(); e != nil {
+		return run, fmt.Errorf("fwsを起動できません: %w", e)
+	}
+	finished := make(chan struct{})
+	go func() {
+		select {
+		case <-finished:
+			return
+		case <-ctx.Done():
+		}
+		_ = stdin.Close()
+		select {
+		case <-finished:
+		case <-time.After(config.CrawlStopTimeout):
+			_ = cmd.Process.Kill()
+		}
+	}()
+	e = cmd.Wait()
+	close(finished)
+	message := ""
+	lines := bufio.NewScanner(bytes.NewReader(stderr.b))
+	lines.Buffer(nil, stderr.limit+1)
+	for lines.Scan() {
+		// sitesではサイトごとに1行、webでは全体で1行の結果が出る。
+		var line struct {
+			Fetched int            `json:"fetched"`
+			Records int            `json:"records"`
+			Failed  int            `json:"failed"`
+			Skipped map[string]int `json:"skipped"`
+			Error   string         `json:"error"`
+			Entry   string         `json:"wikipedia_error"`
+		}
+		if json.Unmarshal(lines.Bytes(), &line) != nil {
+			message = lines.Text()
+			continue
+		}
+		run.Fetched += line.Fetched
+		run.Records += line.Records
+		run.Failed += line.Failed
+		for k, n := range line.Skipped {
+			run.Skipped[k] += n
+		}
+		if line.Error != "" {
+			run.Failed++
+			run.Error = line.Error
+		}
+		if line.Entry != "" {
+			run.Error = line.Entry
+		}
+	}
+	run.Error = clip(run.Error)
+	if e != nil {
+		if message == "" {
+			message = e.Error()
+		}
+		return run, errors.New(clip(message))
+	}
+	return run, nil
+}
+
+func clip(s string) string {
+	if r := []rune(s); len(r) > 500 {
+		return string(r[:500]) + "…"
+	}
+	return s
+}
+
+// tailは、最後のlimitバイトだけを覚える。
+type tail struct {
+	limit int
+	b     []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if extra := len(t.b) - t.limit; extra > 0 {
+		t.b = append(t.b[:0], t.b[extra:]...)
+	}
+	return len(p), nil
+}
+
+// absorbは、巡回の書き出しを読み、除外リストに載るものを外す。途中で切れた最後の行は捨てる。
+func (r *Runner) absorb() ([]record.Record, int, error) {
+	recs, e := readRecords(r.file("output.jsonl"))
+	if e != nil || len(recs) == 0 {
+		return nil, 0, e
+	}
+	kept, excluded := r.Filter(recs)
+	return kept, excluded, nil
+}
+
+func readRecords(path string) ([]record.Record, error) {
+	f, e := os.Open(path)
+	if errors.Is(e, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	out := []record.Record{}
+	b := bufio.NewReader(f)
+	for {
+		line, e := b.ReadBytes('\n')
+		var v record.Record
+		if len(line) > 0 && json.Unmarshal(line, &v) == nil && v.Validate() == nil {
+			out = append(out, v)
+		}
+		if errors.Is(e, io.EOF) {
+			return out, nil
+		}
+		if e != nil {
+			return nil, e
+		}
+	}
+}
+
+func key(v record.Record) string {
+	if v.CanonicalURL != "" {
+		return v.CanonicalURL
+	}
+	return v.URL
+}
+
+// addPendingは確認待ちに加えてから、巡回の書き出しを消す。同じページは新しいほうを残す。
+func (r *Runner) addPending(recs []record.Record) error {
+	r.files.Lock()
+	defer r.files.Unlock()
+	if len(recs) > 0 {
+		old, e := readRecords(r.file("pending.jsonl"))
+		if e != nil {
+			return e
+		}
+		fresh := map[string]bool{}
+		for _, v := range recs {
+			fresh[key(v)] = true
+		}
+		old = slices.DeleteFunc(old, func(v record.Record) bool { return fresh[key(v)] })
+		if e := r.writePending(append(old, recs...)); e != nil {
+			return e
+		}
+	}
+	return r.clearOutput()
+}
+
+func (r *Runner) clearOutput() error {
+	if e := os.Remove(r.file("output.jsonl")); e != nil && !errors.Is(e, fs.ErrNotExist) {
+		return e
+	}
+	return nil
+}
+
+func (r *Runner) writePending(recs []record.Record) error {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	for _, v := range recs {
+		if e := enc.Encode(v); e != nil {
+			return e
+		}
+	}
+	return atomicfile.Write(r.file("pending.jsonl"), b.Bytes())
+}
+
+// Pendingは確認待ちのページを返す。
+func (r *Runner) Pending() ([]record.Record, error) {
+	r.files.Lock()
+	defer r.files.Unlock()
+	return readRecords(r.file("pending.jsonl"))
+}
+
+// Resolveは、確認したページを索引に入れるか捨て、確認待ちから外す。見ていないページが増えていても、それは残す。
+func (r *Runner) Resolve(ctx context.Context, approve, discard []string) (added, excluded int, err error) {
+	r.files.Lock()
+	defer r.files.Unlock()
+	pending, e := readRecords(r.file("pending.jsonl"))
+	if e != nil {
+		return 0, 0, e
+	}
+	action := map[string]int{}
+	for _, u := range discard {
+		action[u] = 1
+	}
+	for _, u := range approve {
+		action[u] = 2
+	}
+	var accepted, rest []record.Record
+	for _, v := range pending {
+		switch action[key(v)] {
+		case 2:
+			accepted = append(accepted, v)
+		case 0:
+			rest = append(rest, v)
+		}
+		delete(action, key(v))
+	}
+	if len(action) > 0 {
+		return 0, 0, ErrChanged
+	}
+	if len(accepted) > 0 {
+		if added, excluded, e = r.Ingest(ctx, accepted); e != nil {
+			return 0, 0, e
+		}
+	}
+	return added, excluded, r.writePending(rest)
+}
+
+// Keyは確認待ちの1件を指す名前。
+func Key(v record.Record) string { return key(v) }

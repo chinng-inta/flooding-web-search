@@ -1,8 +1,6 @@
 package settings
 
 import (
-	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -47,21 +45,21 @@ func (c Crawler) Configured() bool { return c.Mode != "" }
 func (c Crawler) check() error {
 	if !c.Configured() {
 		if c.Scheduled {
-			return errors.New("定期的に集めるには、集め方を先に決めてください")
+			return problem("crawl_mode", "定期的に集めるには、集め方を先に決めてください")
 		}
 		return nil
 	}
 	if len(c.Seeds) > config.MaxCrawlSeeds || len(c.Exclude) > config.MaxCrawlSeeds || len(c.Wikipedia) > config.MaxCrawlWikipedia {
-		return fmt.Errorf("入口と除外するドメインは%d件、Wikipediaの言語は%d件までです", config.MaxCrawlSeeds, config.MaxCrawlWikipedia)
+		return problem("crawl_seeds", "入口と除外するドメインは%d件、Wikipediaの言語は%d件までです", config.MaxCrawlSeeds, config.MaxCrawlWikipedia)
 	}
 	if c.Limit < 1 || c.Limit > config.MaxCrawlPages {
-		return fmt.Errorf("集めるページ数は1〜%dです", config.MaxCrawlPages)
+		return problem("crawl_limit", "集めるページ数は1〜%dです", config.MaxCrawlPages)
 	}
 	if c.Provider != "" && c.Provider != "none" && classifier.KeyEnv(c.Provider) == "" {
-		return errors.New("分類サービスの指定が不正です")
+		return problem("crawl_provider", "分類サービスの指定が不正です")
 	}
 	if !(c.Threshold >= 0 && c.Threshold <= 1) || len(c.Model) > 100 || strings.ContainsFunc(c.Model, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return errors.New("分類のモデル名か、確率の下限が不正です")
+		return problem("crawl_model", "分類のモデル名か、確率の下限が不正です")
 	}
 	if _, e := c.Config("state", ""); e != nil {
 		return e
@@ -85,23 +83,35 @@ func (c Crawler) Config(state, keyFile string) (crawler.Config, error) {
 			out.Sites = append(out.Sites, crawler.Site{Start: s, Limit: c.Limit})
 		}
 	default:
-		return out, errors.New("集め方はsitesかwebです")
+		return out, problem("crawl_mode", "集め方はsitesかwebです")
 	}
-	return out, out.Check()
+	if c.Mode == CrawlWeb && (c.Provider == "" || c.Provider == "none") {
+		return out, problem("crawl_provider", "Web全体へ広げるには、有害なページを除くための分類サービスが必要です")
+	}
+	if len(c.Seeds) == 0 && (c.Mode == CrawlSites || len(c.Wikipedia) == 0) {
+		return out, problem("crawl_seeds", "入口のURLがありません")
+	}
+	if !crawler.ValidAgent(c.Agent) {
+		return out, problem("crawl_agent", "名前と連絡先を、英字で始まるASCII文字で書いてください")
+	}
+	if e := out.Check(); e != nil {
+		return out, &Problem{"crawl_entries", e}
+	}
+	return out, nil
 }
 
 // Nextは、nowより後で最初に動かす時刻を返す。夏時間で存在しない時刻は、その日の近い時刻になる。
 func (c Crawler) Next(now time.Time) (time.Time, error) {
 	at, e := time.Parse("15:04", c.DailyAt)
 	if e != nil {
-		return time.Time{}, errors.New("毎日の時刻は04:00の形で指定してください")
+		return time.Time{}, problem("crawl_schedule", "毎日の時刻は04:00の形で指定してください")
 	}
 	if c.TimeZone == "" || c.TimeZone == "Local" {
-		return time.Time{}, errors.New("時間帯を指定してください")
+		return time.Time{}, problem("crawl_schedule", "時間帯を指定してください")
 	}
 	zone, e := time.LoadLocation(c.TimeZone)
 	if e != nil {
-		return time.Time{}, errors.New("時間帯の名前が不正です")
+		return time.Time{}, problem("crawl_schedule", "時間帯の名前が不正です")
 	}
 	local := now.In(zone)
 	for day := 0; ; day++ {

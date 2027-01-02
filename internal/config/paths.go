@@ -21,6 +21,8 @@ func (c Config) checkPaths(configPath string) error {
 		{"admin.token_file", c.AdminTokenPath(), true},
 		{"mcp.token_file", c.MCPTokenPath(), true},
 		{"admission.state_file", c.StandingPath(), true},
+		{"画面の巡回の作業場所", c.CrawlerDir(), true},
+		{"APIキーの保存先", c.ClassifierKeyDir(), true},
 		{"画面で変えた設定", c.SettingsPath(), true},
 		{"守る語の一覧", c.QueryGuardPath(), true},
 		{"dictionary_file", c.DictionaryPath(), true},

@@ -36,11 +36,16 @@ type Site struct {
 }
 
 func Load(path string) (Config, error) {
-	var c Config
 	b, e := os.ReadFile(path)
 	if e != nil {
-		return c, e
+		return Config{}, e
 	}
+	return Parse(b)
+}
+
+// Parseは設定の内容を読む。
+func Parse(b []byte) (Config, error) {
+	var c Config
 	d := yaml.NewDecoder(bytes.NewReader(b))
 	d.KnownFields(true)
 	if e := d.Decode(&c); e != nil && !errors.Is(e, io.EOF) {
@@ -49,11 +54,16 @@ func Load(path string) (Config, error) {
 	return c, c.prepare()
 }
 
+// ValidAgentは、名乗りに使える文字列かを返す。
+func ValidAgent(agent string) bool {
+	return agentToken.MatchString(agent) && !strings.ContainsFunc(agent, func(r rune) bool { return r < ' ' || r > '~' })
+}
+
 // Checkは、ファイルから読んだときと同じように内容を確かめ、省いた値を補う。
 func (c *Config) Check() error { return c.prepare() }
 
 func (c *Config) prepare() error {
-	if !agentToken.MatchString(c.Agent) || strings.ContainsFunc(c.Agent, func(r rune) bool { return r < ' ' || r > '~' }) {
+	if !ValidAgent(c.Agent) {
 		return fmt.Errorf(`agentは英字で始まるASCII文字で、名前と連絡先を書いてください。例: "my-crawler/1.0 (+https://www.example.net/bot)"`)
 	}
 	if (len(c.Sites) == 0) == (c.Web == nil) {

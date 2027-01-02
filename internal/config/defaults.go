@@ -164,4 +164,14 @@ const (
 	MaxCrawlSeeds     = 200
 	MaxCrawlWikipedia = 10
 	MaxCrawlPages     = 5000
+	// 確認待ちがこの件数を超えたら、次の巡回を始めない。
+	MaxPendingRecords = 20000
+	CrawlStopTimeout  = 5 * time.Second
+	CrawlCheckEvery   = time.Minute
+	// 画面を開くリンクの期限と、画面を閉じたままにしたときの期限。
+	UILinkTimeout    = 5 * time.Minute
+	UISessionTimeout = 12 * time.Hour
+	MaxUISessions    = 16
+	MaxUIBodyBytes   = 2 << 20
+	MaxAPIKeyBytes   = 4096
 )

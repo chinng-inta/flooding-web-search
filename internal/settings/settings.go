@@ -21,7 +21,20 @@ type Peer struct {
 	URL      string `json:"url"`
 	PeerID   string `json:"peer_id"`
 	AuthMode string `json:"auth_mode"`
+	// Offは、一覧に残したままつながないこと。
+	Off bool `json:"off,omitempty"`
 }
+
+// Problemは、利用者が直せる誤り。画面はCodeで、表示言語の説明を選ぶ。
+type Problem struct {
+	Code string
+	Err  error
+}
+
+func (p *Problem) Error() string { return p.Err.Error() }
+func (p *Problem) Unwrap() error { return p.Err }
+
+func problem(code, text string, args ...any) error { return &Problem{code, fmt.Errorf(text, args...)} }
 
 // Settingsはconfig.yamlとの差分。空なら、config.yamlのまま動く。
 type Settings struct {
@@ -136,7 +149,7 @@ func (s *Store) Update(change func(*Settings) error, applied func(Settings)) (Se
 func (s *Store) check(v Settings) error {
 	for i, p := range v.AddedPeers {
 		if p.PeerID == "" || p.AuthMode != config.AuthTLS && p.AuthMode != config.AuthProxy {
-			return fmt.Errorf("足した接続先の%d件目に、公開鍵か接続の方式がありません", i+1)
+			return problem("peer_invalid", "足した接続先の%d件目に、公開鍵か接続の方式がありません", i+1)
 		}
 	}
 	c := s.base
@@ -145,17 +158,28 @@ func (s *Store) check(v Settings) error {
 	for _, p := range v.AddedPeers {
 		for _, q := range c.Peers {
 			if (q.URL == p.URL) != (q.PeerID == p.PeerID) {
-				return errors.New("同じURLか同じ公開鍵の接続先が、すでにあります")
+				return problem("peer_duplicate", "同じURLか同じ公開鍵の接続先が、すでにあります")
 			}
 		}
 		if urls[p.URL] || keys[p.PeerID] {
-			return errors.New("同じURLか同じ公開鍵の接続先が、すでにあります")
+			return problem("peer_duplicate", "同じURLか同じ公開鍵の接続先が、すでにあります")
 		}
 		urls[p.URL], keys[p.PeerID] = true, true
 	}
 	if !s.Locked() {
+		if len(c.Peers) > c.Limits.OutboundConnections {
+			return problem("peer_too_many", "つなげるのは%d件までです", c.Limits.OutboundConnections)
+		}
+		// つながない接続先も、書き方の誤りは保存する前に見つける。
+		for _, p := range v.AddedPeers {
+			one := s.base
+			one.Peers = []config.Peer{{URL: p.URL, PeerID: p.PeerID, AuthMode: p.AuthMode}}
+			if e := one.Validate(); e != nil {
+				return &Problem{"peer_invalid", e}
+			}
+		}
 		if e := c.Validate(); e != nil {
-			return e
+			return &Problem{"peer_invalid", e}
 		}
 	}
 	return v.Crawler.check()
@@ -173,7 +197,7 @@ func (s *Store) Peers(v Settings) []config.Peer {
 		}
 	}
 	for _, p := range v.AddedPeers {
-		if !slices.ContainsFunc(out, func(q config.Peer) bool { return q.URL == p.URL }) {
+		if !p.Off && !slices.ContainsFunc(out, func(q config.Peer) bool { return q.URL == p.URL }) {
 			out = append(out, config.Peer{URL: p.URL, PeerID: p.PeerID, AuthMode: p.AuthMode})
 		}
 	}

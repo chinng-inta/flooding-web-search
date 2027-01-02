@@ -1,0 +1,245 @@
+package crawljob
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chinng-inta/flooding-web-search/internal/record"
+	"github.com/chinng-inta/flooding-web-search/internal/settings"
+)
+
+// 試験の実行ファイルを、fws crawlの代わりに動かす。名乗りの先頭で振る舞いを選ぶ。
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "crawl" {
+		pretend()
+	}
+	os.Exit(m.Run())
+}
+
+func pretend() {
+	cfg, _ := os.ReadFile(os.Args[3])
+	out, _ := os.OpenFile(os.Args[5], os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	page := func(n int) { fmt.Fprintf(out, `{"url":"https://e.test/%d","title":"T%d"}`+"\n", n, n) }
+	page(1)
+	page(2)
+	switch {
+	case strings.Contains(string(cfg), "hang"):
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		fmt.Fprintln(os.Stderr, "context canceled")
+		os.Exit(1)
+	case strings.Contains(string(cfg), "bad"):
+		fmt.Fprint(out, `{"url":"https://e.test/3"`)
+		fmt.Fprintln(os.Stderr, `{"hosts":1,"fetched":3,"records":2,"skipped":{"robots":1},"failed":1}`)
+		fmt.Fprintln(os.Stderr, "分類サービスが止まっています")
+		os.Exit(1)
+	case strings.Contains(string(cfg), "env"):
+		for _, pair := range os.Environ() {
+			if strings.Contains(pair, "secret") {
+				fmt.Fprintln(os.Stderr, pair)
+				os.Exit(1)
+			}
+		}
+	}
+	fmt.Fprintln(os.Stderr, `{"hosts":1,"fetched":3,"records":2,"skipped":{"robots":1},"failed":0}`)
+	os.Exit(0)
+}
+
+type fixture struct {
+	*Runner
+	set    settings.Crawler
+	got    []record.Record
+	broken bool
+}
+
+func open(t *testing.T, dir, agent string) *fixture {
+	t.Helper()
+	f := &fixture{set: settings.Crawler{Mode: settings.CrawlSites, Agent: agent + "/1.0 (+https://www.example.net/bot)", Seeds: []string{"https://e.test/"}, Limit: 5}}
+	f.Runner = &Runner{Dir: dir, Bin: os.Args[0], Keys: Keys{filepath.Join(dir, "keys")}, Settings: func() settings.Crawler { return f.set },
+		Filter: func(in []record.Record) ([]record.Record, int) {
+			var kept []record.Record
+			for _, r := range in {
+				if r.URL != "https://e.test/2" {
+					kept = append(kept, r)
+				}
+			}
+			return kept, len(in) - len(kept)
+		},
+		Ingest: func(_ context.Context, in []record.Record) (int, int, error) {
+			if f.broken {
+				return 0, 0, errors.New("索引に書けません")
+			}
+			f.got = append(f.got, in...)
+			return len(in), 0, nil
+		}}
+	if e := f.Open(); e != nil {
+		t.Fatal(e)
+	}
+	return f
+}
+
+func TestResultsWaitForApproval(t *testing.T) {
+	dir := t.TempDir()
+	f := open(t, dir, "ok")
+	ctx := context.Background()
+	if e := f.Start(ctx, false); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.Start(ctx, false); !errors.Is(e, ErrRunning) {
+		t.Fatal("二重に動く", e)
+	}
+	f.Wait()
+	_, last, _ := f.Status()
+	if last.Result != ResultOK || last.Fetched != 3 || last.Skipped["robots"] != 1 || last.Excluded != 1 || len(f.got) != 0 {
+		t.Fatalf("%+v %v", last, f.got)
+	}
+	// 再起動しても残り、もう一度集めても重ならない。
+	f = open(t, dir, "ok")
+	_ = f.Start(ctx, false)
+	f.Wait()
+	p, e := f.Pending()
+	if e != nil || len(p) != 1 {
+		t.Fatal(p, e)
+	}
+	if _, _, e := f.Resolve(ctx, []string{"https://e.test/1", "https://e.test/9"}, nil); !errors.Is(e, ErrChanged) || len(f.got) != 0 {
+		t.Fatal("見ていない一覧を入れた", e)
+	}
+	f.broken = true
+	if _, _, e := f.Resolve(ctx, []string{"https://e.test/1"}, nil); e == nil {
+		t.Fatal("失敗を隠した")
+	}
+	f.broken = false
+	if n, _, e := f.Resolve(ctx, []string{"https://e.test/1"}, nil); n != 1 || e != nil || len(f.got) != 1 {
+		t.Fatal(n, e)
+	}
+	if p, _ := f.Pending(); len(p) != 0 {
+		t.Fatal(p)
+	}
+}
+
+func TestAutoIngestFailureStopAndCrash(t *testing.T) {
+	ctx := context.Background()
+	f := open(t, t.TempDir(), "auto")
+	f.set.AutoIngest = true
+	_ = f.Start(ctx, false)
+	f.Wait()
+	if _, last, _ := f.Status(); last.Ingested != 1 || len(f.got) != 1 {
+		t.Fatalf("%+v", last)
+	}
+	f.broken = true
+	_ = f.Start(ctx, false)
+	f.Wait()
+	if p, _ := f.Pending(); len(p) != 1 {
+		t.Fatal("入れられなかった分が消えた")
+	}
+
+	dir := t.TempDir()
+	f = open(t, dir, "bad")
+	_ = f.Start(ctx, false)
+	f.Wait()
+	if _, last, _ := f.Status(); last.Result != ResultFailed || !strings.Contains(last.Error, "分類サービス") {
+		t.Fatalf("%+v", last)
+	}
+	if p, _ := f.Pending(); len(p) != 1 {
+		t.Fatal("失敗の前に集めた分が消えた")
+	}
+
+	f = open(t, t.TempDir(), "hang")
+	_ = f.Start(ctx, false)
+	// fwsdが落ちた場合に備え、動いている途中の状態を写しておく。
+	time.Sleep(200 * time.Millisecond)
+	crashed := t.TempDir()
+	if e := os.CopyFS(crashed, os.DirFS(f.Dir)); e != nil {
+		t.Fatal(e)
+	}
+	start := time.Now()
+	f.Stop()
+	f.Wait()
+	if _, last, _ := f.Status(); last.Result != ResultStopped || time.Since(start) > 3*time.Second {
+		t.Fatalf("%+v", last)
+	}
+	again := open(t, crashed, "ok")
+	if _, last, _ := again.Status(); last.Result != ResultInterrupted {
+		t.Fatalf("%+v", last)
+	}
+	if p, _ := again.Pending(); len(p) != 1 {
+		t.Fatal("途中で止まった分が消えた")
+	}
+}
+
+func TestScheduleCatchesUpOnce(t *testing.T) {
+	dir := t.TempDir()
+	f := open(t, dir, "ok")
+	f.set.Scheduled, f.set.DailyAt, f.set.TimeZone = true, time.Now().UTC().Add(-time.Hour).Format("15:04"), "UTC"
+	f.state.Checked = time.Now().Add(-72 * time.Hour) // 3日分を逃した
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); f.Loop(ctx) }()
+	count := 0
+	var seen time.Time
+	for range 60 {
+		time.Sleep(20 * time.Millisecond)
+		if _, last, _ := f.Status(); last != nil && !last.Started.Equal(seen) {
+			seen = last.Started
+			count++
+			if !last.Scheduled {
+				t.Error("予定の巡回と記録されない")
+			}
+		}
+	}
+	cancel()
+	<-done
+	if count != 1 {
+		t.Fatalf("%d回動いた", count)
+	}
+	if _, _, next := f.Status(); time.Until(next) < 22*time.Hour {
+		t.Fatal(next)
+	}
+	// 予定を入れたばかりの日に、過ぎた時刻の分は動かさない。
+	f = open(t, t.TempDir(), "ok")
+	f.Reschedule()
+	f.set.Scheduled, f.set.DailyAt, f.set.TimeZone = true, time.Now().UTC().Add(-time.Hour).Format("15:04"), "UTC"
+	if _, _, next := f.Status(); time.Until(next) < 22*time.Hour {
+		t.Fatal(next)
+	}
+}
+
+func TestKeysStayOnDisk(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "secret-env")
+	f := open(t, t.TempDir(), "env")
+	if f.Keys.Source("openai") != KeyEnv || f.Keys.Set("../x", "a") == nil || f.Keys.Set("jev", "a b") == nil {
+		t.Fatal("キーの検査が誤り")
+	}
+	if e := f.Keys.Set("jev", " secret-file \n"); e != nil {
+		t.Fatal(e)
+	}
+	path := f.Keys.Path("jev")
+	if i, e := os.Stat(path); e != nil || i.Mode().Perm() != 0o600 {
+		t.Fatal(i, e)
+	}
+	f.set.Provider = "jev"
+	if e := f.Start(context.Background(), false); e != nil {
+		t.Fatal(e)
+	}
+	f.Wait()
+	_, last, _ := f.Status()
+	cfg, _ := os.ReadFile(filepath.Join(f.Dir, "crawl.yaml"))
+	state, _ := json.Marshal(last)
+	if last.Result != ResultOK || strings.Contains(string(cfg)+string(state), "secret") || !strings.Contains(string(cfg), path) {
+		t.Fatalf("使わない鍵を渡したか、設定に鍵を書いた: %s %s", state, cfg)
+	}
+	f.set.Provider = "gemini"
+	if e := f.Start(context.Background(), false); !errors.Is(e, ErrNoKey) {
+		t.Fatal(e)
+	}
+	if e := f.Keys.Delete("jev"); e != nil || f.Keys.Source("jev") != KeyNone {
+		t.Fatal(e)
+	}
+}
