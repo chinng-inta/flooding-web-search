@@ -1,0 +1,24 @@
+{
+  "name": "flooding-web-search",
+  "description": "flooding-web-searchをAIエージェントから使うためのプラグイン",
+  "owner": {
+    "name": "chinng-inta"
+  },
+  "plugins": [
+    {
+      "name": "flooding-web-search",
+      "source": "./plugins/flooding-web-search",
+      "description": "参加型の分散Web検索を、自分のピアを通して使う。同じPCで動くfwsdと、PATHにあるfwsコマンドが必要。Search the web through your own flooding-web-search peer."
+    },
+    {
+      "name": "flooding-web-search-docker",
+      "source": "./plugins/flooding-web-search-docker",
+      "description": "参加型の分散Web検索を、自分のピアを通して使う。同じPCで、deploy/quickstartのDockerの構成を動かしている場合に使う。For the Docker quickstart."
+    },
+    {
+      "name": "flooding-web-search-remote",
+      "source": "./plugins/flooding-web-search-remote",
+      "description": "参加型の分散Web検索を、自分のピアを通して使う。別のPCのピアに、HTTPのMCPでつなぐ。For a peer on another computer."
+    }
+  ]
+}

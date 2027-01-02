@@ -7,6 +7,7 @@ build:
 test:
 	CGO_ENABLED=0 go test ./...
 	python3 scripts/test_categories.py
+	python3 scripts/build_plugins.py --check
 lint:
 	go vet ./...
 	test -z "$$(gofmt -l cmd internal)"

@@ -1,0 +1,29 @@
+{
+  "name": "flooding-web-search-docker",
+  "version": "0.2.0",
+  "description": "参加型の分散Web検索を、自分のピアを通して使う。同じPCで、deploy/quickstartのDockerの構成を動かしている場合に使う。For the Docker quickstart.",
+  "author": {
+    "name": "chinng-inta"
+  },
+  "homepage": "https://github.com/chinng-inta/flooding-web-search",
+  "repository": "https://github.com/chinng-inta/flooding-web-search",
+  "license": "AGPL-3.0-only",
+  "keywords": [
+    "search",
+    "web-search",
+    "p2p",
+    "mcp"
+  ],
+  "mcpServers": {
+    "fws": {
+      "command": "docker",
+      "args": [
+        "exec",
+        "-i",
+        "fws-fws-1",
+        "fws",
+        "mcp"
+      ]
+    }
+  }
+}
