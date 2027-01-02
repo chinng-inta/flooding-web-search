@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/chinng-inta/flooding-web-search/internal/config"
 )
@@ -33,35 +34,50 @@ func parts(f folded) [][2]int {
 	return out
 }
 
-// numericは、番号の続きになりうる範囲かを返す。
+// numericは、番号の続きになりうる範囲かを返す。句読点などが付いていてもよい。
 func numeric(runes []rune) bool {
-	return !slices.ContainsFunc(runes, func(r rune) bool { return !unicode.IsNumber(r) && !strings.ContainsRune("-()+.ー", r) })
+	letter := func(r rune) bool { return unicode.IsLetter(r) && r != 'ー' }
+	joint := func(r rune) bool { return !strings.ContainsRune("-()+.ー", r) }
+	return slices.ContainsFunc(runes, unicode.IsNumber) && !slices.ContainsFunc(runes, letter) || !slices.ContainsFunc(runes, joint)
 }
-
-// toEndは、見つけたら後ろをすべて取り除く種類かを返す。どこまでが合言葉や名前かを決められないため。
-func toEnd(kind string) bool { return kind == "secret" || kind == "user_path" }
 
 // stripは、書式で見分けたものを、つながった文字ごと取り除く。残りを送ってよい形にできなければfalseを返す。
 func strip(text string, allow []string) (string, bool) {
-	// 後ろをすべて取り除く種類を、先に片付ける。ほかの種類を先に取り除くと、合言葉の一部が消えて、残りを見分けられなくなる。
-	var open, closed []Pattern
+	var patterns []Pattern
+	// 合言葉と名前は空白を含みうるので、最初に見つかった所から後ろをすべて取り除く。
+	// ほかの種類より先に片付ける。後にすると、合言葉の一部だけが消えて、残りを見分けられなくなる。
+	f := fold(text)
+	s, first := normal(f), -1
 	for _, p := range Patterns {
 		if slices.Contains(allow, p.Kind) {
 			continue
 		}
-		if toEnd(p.Kind) {
-			open = append(open, p)
-		} else {
-			closed = append(closed, p)
+		if p.start == nil {
+			patterns = append(patterns, p)
+		} else if at := p.start(s); at >= 0 && (first < 0 || at < first) {
+			first = at
 		}
 	}
-	first, patterns := true, open
+	if first >= 0 {
+		first = utf8.RuneCountInString(s[:first]) // normalは字の数を変えないので、f.runesの位置になる
+		from := first
+		for _, p := range parts(f) {
+			if p[0] <= first && first < p[1] {
+				from = p[0]
+			}
+		}
+		// 句読点の前は別の語。一緒に消すと、番号の最後だけが消えて、残りを見分けられなくなる。
+		for i := from; i < first; i++ {
+			if strings.ContainsRune("、。,;", f.runes[i]) {
+				from = i + 1
+			}
+		}
+		text = strings.TrimSpace(text[:f.at[from][0]])
+	}
+	// この後に新しくできた合言葉や名前は、呼んだ側の最後の検査で止まる。
 	for removed := 0; ; removed++ {
 		f := fold(text)
-		if first && !suspicious(f, open) {
-			first, patterns = false, closed // この後に新しくできた場合は、呼んだ側の最後の検査で止まる
-		}
-		if !first && !suspicious(f, closed) {
+		if !suspicious(f, patterns) {
 			return strings.TrimSpace(text), strings.TrimSpace(text) != ""
 		}
 		if removed == config.MaxQueryGuardRemovals {
@@ -100,9 +116,6 @@ func strip(text string, allow []string) (string, bool) {
 		}
 		if len(found) == 0 {
 			return "", false // 空白などの区切りだけで見つかるものは、取り除く範囲を決められない
-		}
-		if slices.ContainsFunc(found, toEnd) {
-			end = len(p) // 合言葉や名前は空白を含みうるので、後ろをすべて取り除く
 		}
 		for from > 0 && numeric(f.runes[p[from-1][0]:p[from-1][1]]) {
 			from--

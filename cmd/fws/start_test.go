@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,7 +14,14 @@ import (
 
 func TestPrepareConfigIsSearchOnlyAndKeepsExisting(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "利用者 の 場所")
+	mine := filepath.Join(dir, "config.yaml.tmp") // 前からあるファイルは消さない
+	if e := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(mine, []byte("mine"), 0o600)); e != nil {
+		t.Fatal(e)
+	}
 	path, created, e := prepareConfig(dir)
+	if raw, _ := os.ReadFile(mine); string(raw) != "mine" {
+		t.Error("前からあるファイルが変わった", string(raw))
+	}
 	if e != nil || !created {
 		t.Fatal(created, e)
 	}

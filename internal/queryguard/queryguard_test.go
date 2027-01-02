@@ -58,6 +58,9 @@ func TestPatterns(t *testing.T) {
 		`C:\Users\%E5%B1%B1%E7%94%B0\x`:      "user_path",
 		`C:\Users\Å.berg\x`:                  "user_path",
 		"/Users/山田太郎/x":                      "user_path",
+		`C:\Users\user 山田`:                   "user_path",
+		`C:\Users\user山田`:                    "user_path",
+		"/home/user山田":                       "user_path",
 		"/home/山田":                           "user_path",
 		"/home/user/a /home/tanaka/b":        "user_path",
 		`C:\Users\user\a と D:\Users\山田\b`:    "user_path",
@@ -82,7 +85,7 @@ func TestPatterns(t *testing.T) {
 	}
 	for _, text := range []string{
 		"天気 東京", "2026-12-31 23:59", "CVE-2026-12345", "1.2.3.4", "192.168.1.1 ログイン", "10.0.0.0/8", "ISBN 978-4-16-148410-0", "4901234567894",
-		"kubernetes.default.svc.cluster.local", "host.docker.internal", "パスワード 安全な作り方", "password manager", "/home/user/.bashrc", "/home/user の容量", "/home/userの容量", "/home/user and /home/pi/x", `C:\Users\user フォルダ 移動`, `C:\Users\%USERNAME%\AppData`, `C:\Users\$env:USERNAME\x`,
+		"kubernetes.default.svc.cluster.local", "host.docker.internal", "パスワード 安全な作り方", "password manager", "/home/user/.bashrc", "/home/user の容量", "/home/user and /home/pi/x", `C:\Users\user: access denied`, `"C:\Users\user" 移動`, `C:\Users\%USERNAME%\AppData`, `C:\Users\$env:USERNAME\x`,
 		`C:\Users\<ユーザー名>\AppData`, `C:\Users\ユーザー名\AppData`, `C:\Users\All Users\x`, `C:\Users\ 配下`, "/home/${USER}/x", "/home/.../x", "/home/", "/home", "ホーム/users",
 		"npm @types/node", "0120", "RFC 6265 8.5", "0.1234567890",
 		"host.docker.internal gateway.docker.internal", "api.corp.example.com", "4321 8765 1234 5671 2026", "+1234567890123456789",
@@ -110,6 +113,8 @@ func TestRemovesPatterns(t *testing.T) {
 		`not found C:\Users\taro tanaka\app.log`:    "not found",
 		`開けない C:\Users\user 山田\Documents\議事録.txt`:   "開けない",
 		`開けない C:\Users\山田 花子\議事録.txt 文字化け`:          "開けない",
+		"login password: abc token=1234":            "login",
+		"login password: abc token=1234 x":          "login",
 		"山田太郎 taro@example.com 評判":                  "人名 評判",
 		// 合言葉の中に、ほかの書式が混ざるもの。
 		"login password: alice@example.com my phrase":     "login",

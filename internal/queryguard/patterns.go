@@ -14,17 +14,19 @@ type Pattern struct {
 	Kind  string `json:"kind"`
 	Label string `json:"label"`
 	match func(string) bool
+	// startは、後ろをすべて取り除く種類で、最初に見つかる位置を返す。なければ-1。どこまでが合言葉や名前かは決められない。
+	start func(string) int
 }
 
 // Patternsは画面と文書に並べる順。名前や住所は書式で見分けられないので、守る語に登録してもらう。
 var Patterns = []Pattern{
-	{"email", "メールアドレスらしい文字列", emailPattern.MatchString},
-	{"phone", "電話番号らしい数字", isPhone},
-	{"card", "カード番号らしい数字", isCard},
-	{"my_number", "マイナンバーらしい数字", isMyNumber},
-	{"secret", "パスワードやAPIキーらしい文字列", isSecret},
-	{"internal", "内部のアドレスやホスト名らしい文字列", isInternal},
-	{"user_path", "利用者名を含むファイルの場所", isUserPath},
+	{"email", "メールアドレスらしい文字列", emailPattern.MatchString, nil},
+	{"phone", "電話番号らしい数字", isPhone, nil},
+	{"card", "カード番号らしい数字", isCard, nil},
+	{"my_number", "マイナンバーらしい数字", isMyNumber, nil},
+	{"secret", "パスワードやAPIキーらしい文字列", isSecret, secretStart},
+	{"internal", "内部のアドレスやホスト名らしい文字列", isInternal, nil},
+	{"user_path", "利用者名を含むファイルの場所", isUserPath, userPathStart},
 }
 
 // Labelは種類の呼び名を返す。
@@ -79,15 +81,15 @@ var (
 	// 国内の番号は区切りの有無を問わず10〜11桁。国番号つきは「+」で始まるものだけを見る。
 	phonePattern = regexp.MustCompile(`(?:^|[^0-9.])(0[0-9]{1,4}[- ()]{1,2}[0-9]{1,4}[- ()]{1,2}[0-9]{3,4}|0[0-9]{9,10}|\+[1-9][0-9 ()-]{8,18}[0-9])(?:$|[^0-9])`)
 	digitRun     = regexp.MustCompile(`[0-9]+(?:[ -][0-9]+)*`)
-	tokenPattern = regexp.MustCompile(`(?:^|[^a-z0-9])(?:sk-[a-z0-9_-]{20,}|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|glpat-[a-z0-9_-]{16,}|a[ks]ia[0-9a-z]{16}|aiza[0-9a-z_-]{30,}|xox[abprs]-[a-z0-9-]{10,}|eyj[a-z0-9_-]{8,}\.eyj[a-z0-9_-]{8,}|jev_[a-z0-9]{20,})|-----begin [a-z ]*private key`)
-	// 空白を含む合言葉もあるので、4文字は続いていなくてもよい。
-	assigned     = regexp.MustCompile(`(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|token|ぱすわあど|ぱすわーど|暗証番号)["']?\s*[=:]\s*["']?[^\s"'](?:[\s"']*[^\s"']){3}`)
+	tokenPattern = regexp.MustCompile(`(?:^|[^a-z0-9])(sk-[a-z0-9_-]{20,}|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|glpat-[a-z0-9_-]{16,}|a[ks]ia[0-9a-z]{16}|aiza[0-9a-z_-]{30,}|xox[abprs]-[a-z0-9-]{10,}|eyj[a-z0-9_-]{8,}\.eyj[a-z0-9_-]{8,}|jev_[a-z0-9]{20,})|-----begin [a-z ]*private key`)
+	// 短い値も見る。見逃すと、合言葉の最初の語だけが残ることがある。
+	assigned     = regexp.MustCompile(`(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|token|ぱすわあど|ぱすわーど|暗証番号)["']?\s*[=:]\s*["']?[^\s"']`)
 	urlUser      = regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^\s/@:]*:[^\s/@]+@`)
 	urlSecret    = regexp.MustCompile(`[?&](?:sig|signature|code|auth|session|sessionid)=[^\s&]{8,}`)
 	address      = regexp.MustCompile(`[0-9]{1,3}(?:\.[0-9]{1,3}){3}`)
 	internalHost = regexp.MustCompile(`(?:^|[^a-z0-9.-])((?:[a-z0-9-]+\.)+(?:internal|corp|lan|intranet|local|localdomain|home\.arpa))\.?(?:$|[^a-z0-9.-])`)
 	// 利用者ごとのフォルダーの親。日本語の環境では「\」が「¥」になることがあり、プログラムの中では2つ重なる。
-	homes = regexp.MustCompile(`[\\/¥₩]+(?:home|users|ゆーざー|documents and settings)[\\/¥₩]+`)
+	homes = regexp.MustCompile(`[\\/¥₩]+(home|users|ゆーざー|documents and settings)[\\/¥₩]+`)
 )
 
 func digits(s string) string {
@@ -210,6 +212,25 @@ func isSecret(s string) bool {
 	return tokenPattern.MatchString(s) || assigned.MatchString(s) || urlUser.MatchString(s) || urlSecret.MatchString(s)
 }
 
+// secretStartは、合言葉のうち最初のものの始まりを返す。なければ-1。
+func secretStart(s string) int {
+	first := -1
+	for _, p := range []*regexp.Regexp{tokenPattern, assigned, urlUser, urlSecret} {
+		m := p.FindStringSubmatchIndex(s)
+		if m == nil {
+			continue
+		}
+		at := m[0]
+		if len(m) > 2 && m[2] >= 0 {
+			at = m[2] // 前の字を含めない
+		}
+		if first < 0 || at < first {
+			first = at
+		}
+	}
+	return first
+}
+
 // 説明書に広く載っている名前は、調べものに使うので止めない。
 var publicHosts = []string{"metadata.google.internal", "host.docker.internal", "gateway.docker.internal", "svc.cluster.local", "cluster.local", "localhost.localdomain", "raspberrypi.local"}
 
@@ -240,36 +261,42 @@ func isInternal(s string) bool {
 var publicUsers = []string{"user", "username", "users", "you", "yourname", "your-name", "me", "root", "runner", "ubuntu", "pi", "public", "default", "linuxbrew", "node", "shared", "name", "env",
 	"all users", "default user", "user name", "your name", "ゆーざー", "ゆーざ", "ゆーざー名", "ゆーざ名", "利用者名", "名前"} // foldで変えた後の形
 
-func isUserPath(s string) bool {
-	for {
-		m := homes.FindStringIndex(s)
+func isUserPath(s string) bool { return userPathStart(s) >= 0 }
+
+// userPathStartは、利用者名を含む場所のうち、最初のものの始まりを返す。なければ-1。
+func userPathStart(s string) int {
+	for from := 0; ; {
+		m := homes.FindStringSubmatchIndex(s[from:])
 		if m == nil {
-			return false
+			return -1
 		}
-		if name := userName(s[m[1]:]); name != "" && !slices.Contains(publicUsers, name) {
-			return true
+		end := from + m[1]
+		if name := userName(s[end:], s[from+m[2]:from+m[3]] == "home"); name != "" && !slices.Contains(publicUsers, name) {
+			return from + m[0]
 		}
-		_, n := utf8.DecodeLastRuneInString(s[:m[1]])
-		s = s[m[1]-n:] // 最後の区切りは、次の場所の始まりでもあるので残す
+		_, n := utf8.DecodeLastRuneInString(s[:end])
+		from = end - n // 最後の区切りは、次の場所の始まりでもあるので残す
 	}
 }
 
 // userNameは、フォルダーの親に続く利用者名を返す。利用者名がなければ空。
-func userName(s string) string {
-	// 次の区切りまでが、空白も含めて1つの名前。「user 山田」を「user」と見て通さない。
-	// 区切りの前が空白なら、名前の後ろに別の文や場所が続いている。
-	if i := strings.IndexAny(s, `\/¥₩"*?<>|:`+"\n"); i > 0 && s[i] != ':' && strings.TrimSpace(s[:i]) == s[:i] {
-		return bare(s[:i])
+// WindowsとmacOSの名前は空白を含みうるので、次の区切りか文の終わりまでを1つの名前とみなす。
+// 「user 山田」を「user」と見て通すより、後ろの説明まで名前とみなして取り除くほうを選ぶ。
+// Linuxの名前（unix）は空白を含まないので、区切りが続かなければ最初の語だけで見て、「/home/user の容量」を通す。
+func userName(s string, unix bool) string {
+	if s == "" || unicode.IsSpace(rune(s[0])) {
+		return "" // 名前は空白で始まらない
 	}
-	// 区切りがなければ、どこまでが名前か決められない。「/home/user の容量」を止めないよう、最初の語で見る。
-	word := s
-	if i := strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`\/¥₩"*?<>|:`, r) }); i >= 0 {
-		word = s[:i]
+	name, rest := s, ""
+	if i := strings.IndexAny(s, `\/¥₩"*?<>|:`+"\n"); i >= 0 {
+		name, rest = s[:i], s[i:]
 	}
-	if i := strings.IndexFunc(word, func(r rune) bool { return r >= utf8.RuneSelf }); i > 0 && slices.Contains(publicUsers, bare(word[:i])) {
-		word = word[:i] // 「/home/userの容量」のように、説明が空白なしで続く
+	if unix && (rest == "" || rest[0] == ':' || strings.TrimSpace(name) != name) {
+		if words := strings.Fields(name); len(words) > 0 {
+			name = words[0]
+		}
 	}
-	return bare(word)
+	return bare(name)
 }
 
 // bareは、%USERNAME%や$USERのような、置き換える場所を表す記号を外す。

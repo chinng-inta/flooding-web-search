@@ -21,6 +21,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/chinng-inta/flooding-web-search/internal/atomicfile"
 	"github.com/chinng-inta/flooding-web-search/internal/config"
 	"github.com/chinng-inta/flooding-web-search/internal/relays"
 )
@@ -175,7 +176,7 @@ func dataDir(dir string) (string, error) {
 // prepareConfigは、設定がなければ検索専用の設定を作る。すでにある設定には触れない。
 func prepareConfig(dir string) (path string, created bool, e error) {
 	path = filepath.Join(dir, "config.yaml")
-	if _, e = os.Stat(path); !errors.Is(e, os.ErrNotExist) {
+	if _, e = os.Lstat(path); !errors.Is(e, os.ErrNotExist) {
 		return path, false, e
 	}
 	if e = os.MkdirAll(dir, 0o700); e != nil {
@@ -215,12 +216,8 @@ func prepareConfig(dir string) (path string, created bool, e error) {
 		return path, false, e
 	}
 	// 書きかけの設定を残さないよう、別名で書いてから置き換える。
-	temp := path + ".tmp"
 	raw = append([]byte("# fws startが作った設定。検索だけを行い、自分のPCからは何も公開しない。説明はdocs/getting-started.md。\n"), raw...)
-	if e = os.WriteFile(temp, raw, 0o600); e != nil {
-		return path, false, e
-	}
-	return path, true, os.Rename(temp, path)
+	return path, true, atomicfile.Write(path, raw)
 }
 
 func loopback(port int) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) }
@@ -289,7 +286,7 @@ func launch(dir, path string) (*daemon, error) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	d := &daemon{log: filepath.Join(dir, "fwsd.log"), done: make(chan struct{})}
+	d := &daemon{log: filepath.Join(dir, "fws-start.log"), done: make(chan struct{})}
 	// 直前の1回分だけを残し、ログが増え続けないようにする。
 	_ = os.Rename(d.log, d.log+".old")
 	out, e := os.OpenFile(d.log, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)

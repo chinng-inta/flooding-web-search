@@ -276,9 +276,9 @@ function guardPanel() {
   // editは、今の内容に加える変更。開いている間にほかで変わっていたら、新しい内容にもう一度加える。
   const put = async (edit) => {
     for (let left = 5; ; left--) {
-      const { words, allow, stop, revision } = now;
+      const { words, allow, stop, revision } = now, change = edit(now);
       try {
-        now = await api('PUT', '/api/guard', { words, allow, stop, ...edit(now), revision });
+        now = await api('PUT', '/api/guard', { words, allow, stop, ...change, revision });
         draw();
         return t('common.saved');
       } catch (e) {
@@ -313,7 +313,12 @@ function guardPanel() {
     sync();
     fill(body,
       now.words.length ? h('ul', { class: 'list' }, ...now.words.map((w) => {
-        const drop = button(t('guard.remove'), 'plain', () => busy(drop, line, () => save((v) => ({ words: v.words.filter((x) => x.word !== w.word) }))));
+        const drop = button(t('guard.remove'), 'plain', () => busy(drop, line, () => save((v) => {
+          // 見せた後に「止める」などへ変わっていれば、消さずに今の内容を見せる。
+          const same = v.words.find((x) => x.word === w.word);
+          if (same && (same.action !== w.action || (same.replace || '') !== (w.replace || ''))) throw new ApiError('settings_changed');
+          return { words: v.words.filter((x) => x.word !== w.word) };
+        })));
         drop.setAttribute('aria-label', `${t('guard.remove')}: ${w.word}`);
         const what = w.action === 'block' ? t('guard.isBlocked') : w.replace ? t('guard.isReplaced', { to: w.replace }) : t('guard.isRemoved');
         return h('li', { class: 'peer' }, h('label', {}, h('strong', { class: 'addr' }, w.word), h('span', { class: 'hint addr' }, what)), drop);
