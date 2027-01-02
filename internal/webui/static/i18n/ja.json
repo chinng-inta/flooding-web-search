@@ -146,7 +146,7 @@
   "crawl.result.interrupted": "fwsdが止まったため、途中で終わりました（{time}）",
   "crawl.fetched": "取得したページ",
   "crawl.records": "残したページ",
-  "crawl.ingested": "索引に入れた件数",
+  "crawl.ingested": "確認なしで索引に入れた件数",
   "crawl.excluded": "除外リストで外した件数",
   "crawl.failedSites": "途中でやめたサイト",
   "crawl.skipped": "残さなかった理由",

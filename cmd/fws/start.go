@@ -36,13 +36,9 @@ func start(f *flag.FlagSet, args []string) error {
 	if e != nil {
 		return e
 	}
-	path, created, e := prepareConfig(home)
+	path, created, c, e := openDir(home)
 	if e != nil {
 		return e
-	}
-	c, e := config.Load(path)
-	if e != nil {
-		return fmt.Errorf("%s: %w", path, e)
 	}
 	open := func() error {
 		link, e := uiLink(c, path)
@@ -81,6 +77,7 @@ func start(f *flag.FlagSet, args []string) error {
 	defer d.stop()
 	ticker := time.NewTicker(config.StartPollInterval)
 	defer ticker.Stop()
+	var answered time.Time // APIが受け付けを始めたのに、画面のリンクを作れない状態が始まった時刻
 	for ready := false; !ready; {
 		select {
 		case <-ctx.Done():
@@ -88,7 +85,15 @@ func start(f *flag.FlagSet, args []string) error {
 		case <-d.done:
 			return d.failure()
 		case <-ticker.C:
-			ready = open() == nil
+			e := open()
+			if ready = e == nil; ready || !answers(c.APIListen) {
+				continue // まだ起動中。辞書の取得には時間がかかるので、期限は決めない
+			}
+			if answered.IsZero() {
+				answered = time.Now()
+			} else if time.Since(answered) > config.StartLinkTimeout {
+				return fmt.Errorf("fwsdは動きましたが、画面を開けないため止めます。ログ: %s\nfwsd is running but the page could not be opened, so it will stop: %w", d.log, e)
+			}
 		}
 	}
 	fmt.Println("\n動いています。このウィンドウを閉じるか、Ctrl+Cを押すと止まります。\n画面を開き直すときは、ここでEnterを押してください。\nRunning. Close this window or press Ctrl+C to stop.\nPress Enter here to open the page again.")
@@ -111,6 +116,30 @@ func start(f *flag.FlagSet, args []string) error {
 			}
 		}
 	}
+}
+
+func answers(address string) bool {
+	c, e := net.DialTimeout("tcp", address, config.StartPollInterval)
+	if e != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// openDirは、設定を用意し、その場所へ移ってから読む。
+// 設定の相対パスを、同じ場所で動かすfwsdと同じ基準で読むため。違うと、合言葉のファイルを見つけられない。
+func openDir(home string) (path string, created bool, c config.Config, e error) {
+	if path, created, e = prepareConfig(home); e != nil {
+		return
+	}
+	if e = os.Chdir(home); e != nil {
+		return
+	}
+	if c, e = config.Load(path); e != nil {
+		e = fmt.Errorf("%s: %w", path, e)
+	}
+	return
 }
 
 // dataDirは、新しい版に入れ替えても鍵と索引が残るよう、実行ファイルとは別の場所を返す。

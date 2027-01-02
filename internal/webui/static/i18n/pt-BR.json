@@ -146,7 +146,7 @@
   "crawl.result.interrupted": "Interrompido porque o fwsd parou ({time})",
   "crawl.fetched": "Páginas obtidas",
   "crawl.records": "Páginas mantidas",
-  "crawl.ingested": "Adicionadas ao índice",
+  "crawl.ingested": "Adicionadas ao índice sem revisão",
   "crawl.excluded": "Na lista de exclusão",
   "crawl.failedSites": "Sites abandonados",
   "crawl.skipped": "Por que páginas ficaram de fora",

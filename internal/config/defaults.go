@@ -173,6 +173,7 @@ const (
 	// 画面を開くリンクの期限と、画面を閉じたままにしたときの期限。
 	UILinkTimeout     = 5 * time.Minute
 	StartPollInterval = 250 * time.Millisecond // fws startが、fwsdの起動を待つ間隔
+	StartLinkTimeout  = 15 * time.Second       // 受け付けを始めたfwsdから、画面のリンクをもらえるまで待つ時間
 	StartPortTries    = 20                     // fws startが、空いている番号を探す数
 	UISessionTimeout  = 12 * time.Hour
 	MaxUISessions     = 16

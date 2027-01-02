@@ -146,7 +146,7 @@
   "crawl.result.interrupted": "因 fwsd 停止而中断（{time}）",
   "crawl.fetched": "已获取的网页",
   "crawl.records": "保留的网页",
-  "crawl.ingested": "已加入索引",
+  "crawl.ingested": "未经确认直接加入索引",
   "crawl.excluded": "在排除列表中",
   "crawl.failedSites": "中途放弃的网站",
   "crawl.skipped": "网页被排除的原因",

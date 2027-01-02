@@ -272,6 +272,25 @@ func TestLeftoverIsReclaimedBeforeNextRun(t *testing.T) {
 	}
 }
 
+// 前の巡回の分を確認して入れても、後の巡回の結果は変わらない。
+func TestApprovalIsNotCountedInLatestRun(t *testing.T) {
+	ctx := context.Background()
+	f := open(t, t.TempDir(), "ok")
+	for range 2 {
+		if e := f.Start(ctx, false); e != nil {
+			t.Fatal(e)
+		}
+		f.Wait()
+	}
+	p, _ := f.Pending()
+	if added, _, e := f.Resolve(ctx, []string{Version(p[0])}, nil); e != nil || added != 1 {
+		t.Fatal(added, e)
+	}
+	if _, last, _ := f.Status(); last.Ingested != 0 {
+		t.Fatalf("%+v", last)
+	}
+}
+
 // 巡回の途中で一度でも確認ありにしたら、終わる前に自動へ戻しても、その回は確認を待つ。
 func TestBriefReviewDuringRunIsRemembered(t *testing.T) {
 	for _, switched := range []bool{true, false} {

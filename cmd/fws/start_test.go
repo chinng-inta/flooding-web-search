@@ -58,3 +58,25 @@ func TestOpenBrowserRefusesOtherLinks(t *testing.T) {
 		}
 	}
 }
+
+// 設定の相対パスは、どこから起動しても、fwsdを動かす場所から数える。
+func TestOpenDirReadsRelativePathsLikeDaemon(t *testing.T) {
+	t.Chdir(t.TempDir())
+	home := t.TempDir()
+	if e := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("key_path: data/identity.key\nindex_path: data/index\n"), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Mkdir(filepath.Join(home, "data"), 0o700); e != nil {
+		t.Fatal(e)
+	}
+	_, created, c, e := openDir(home)
+	if e != nil || created {
+		t.Fatal(created, e)
+	}
+	if e := os.WriteFile(filepath.Join(home, "data", "admin.token"), []byte("x"), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := os.Stat(c.AdminTokenPath()); e != nil {
+		t.Fatal("fwsdが作る合言葉を見つけられない", e)
+	}
+}

@@ -146,7 +146,7 @@
   "crawl.result.interrupted": "fwsd가 멈추어 중단됨({time})",
   "crawl.fetched": "가져온 페이지",
   "crawl.records": "남긴 페이지",
-  "crawl.ingested": "색인에 추가됨",
+  "crawl.ingested": "확인 없이 색인에 추가됨",
   "crawl.excluded": "제외 목록에 있음",
   "crawl.failedSites": "도중에 포기한 사이트",
   "crawl.skipped": "페이지가 제외된 이유",

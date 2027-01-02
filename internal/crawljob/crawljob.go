@@ -63,7 +63,7 @@ type Run struct {
 	Failed    int            `json:"failed"` // 取得をやめたサイトの数
 	Skipped   map[string]int `json:"skipped"`
 	Excluded  int            `json:"excluded"` // 除外リストで外した件数
-	Ingested  int            `json:"ingested"`
+	Ingested  int            `json:"ingested"` // 確認を待たずに索引に入れた件数
 }
 
 // savedは、再起動をまたいで覚える内容。
@@ -639,23 +639,8 @@ func (r *Runner) Pending() ([]record.Record, error) {
 
 // Resolveは、確認したページを索引に入れるか捨て、確認待ちから外す。approveとdiscardはVersionで指す。
 // 見ていないページが増えていても、それは残す。確認した後に内容が変わっていれば、何もせずErrChangedを返す。
+// 確認待ちには前の巡回の分も混ざるので、巡回ごとの結果には数えない。
 func (r *Runner) Resolve(ctx context.Context, approve, discard []string) (added, excluded int, err error) {
-	if added, excluded, err = r.resolve(ctx, approve, discard); err != nil {
-		return added, excluded, err
-	}
-	// 前回の結果の「索引に入れた件数」に、確認して入れた分を足す。
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.state.Last != nil && r.running == nil {
-		r.state.Last.Ingested += added
-		if e := r.persist(); e != nil {
-			slog.Warn("巡回の記録の保存に失敗", "error", e, "peer_id", "", "query_id", "", "hops_remaining", 0)
-		}
-	}
-	return added, excluded, nil
-}
-
-func (r *Runner) resolve(ctx context.Context, approve, discard []string) (added, excluded int, err error) {
 	r.files.Lock()
 	defer r.files.Unlock()
 	pending, e := readRecords(r.file("pending.jsonl"))

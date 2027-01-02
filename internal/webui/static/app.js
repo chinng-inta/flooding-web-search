@@ -367,7 +367,7 @@ function crawlerPanel(locked) {
     } else if (last) {
       parts.push(h('p', {}, t(`crawl.result.${last.result}`, { time: when(last.finished_at) })), h('dl', {},
         h('dt', {}, t('crawl.fetched')), h('dd', {}, number(last.fetched)), h('dt', {}, t('crawl.records')), h('dd', {}, number(last.records)),
-        h('dt', {}, t('crawl.ingested')), h('dd', {}, number(last.ingested)), h('dt', {}, t('crawl.excluded')), h('dd', {}, number(last.excluded)),
+        ...(last.ingested ? [h('dt', {}, t('crawl.ingested')), h('dd', {}, number(last.ingested))] : []), h('dt', {}, t('crawl.excluded')), h('dd', {}, number(last.excluded)),
         h('dt', {}, t('crawl.failedSites')), h('dd', {}, number(last.failed))));
       const skipped = Object.entries(last.skipped || {});
       if (skipped.length) parts.push(h('details', {}, h('summary', {}, t('crawl.skipped')), h('ul', {}, ...skipped.map(([k, n]) => h('li', {}, `${k.startsWith('http_') ? t('skip.http', { code: k.slice(5) }) : t(`skip.${k}`)}: ${number(n)}`)))));
@@ -487,9 +487,10 @@ function crawlerPanel(locked) {
 
     const words = (text, between) => text.split(between).filter(Boolean);
     const lines = /\s+/, list = /[\s,]+/; // カンマはURLの一部になる
+    // 今の集め方では隠れている項目も、そのまま残す。除外したドメインが消えると、前に見つけて待っているページを集めてしまう。
     const collect = () => ({
-      mode: mode.value, seeds: words(seeds.value, lines), wikipedia: mode.value === 'web' ? words(wikipedia.value, list) : [], exclude: mode.value === 'web' ? words(exclude.value, list) : [],
-      limit: Math.trunc(Number(limit.value)) || 0, agent: agent.value.trim(), provider: provider.value, model: provider.value === 'none' ? '' : model.value.trim(), threshold: Number(threshold.value) || 0,
+      mode: mode.value, seeds: words(seeds.value, lines), wikipedia: words(wikipedia.value, list), exclude: words(exclude.value, list),
+      limit: Math.trunc(Number(limit.value)) || 0, agent: agent.value.trim(), provider: provider.value, model: model.value.trim(), threshold: Number(threshold.value) || 0,
       auto_ingest: handling.value === 'auto', scheduled: daily.input.checked, daily_at: at.value, time_zone: zone.value,
     });
     const store = (confirm) => async () => {
@@ -513,11 +514,13 @@ function crawlerPanel(locked) {
     save.disabled = locked;
     run = button(t('crawl.run'), '', () => act(run, '/api/crawler/run', 'crawl.started'));
     const file = h('textarea', { spellcheck: 'false' });
-    const load = button(t('import.button'), '', () => busy(load, line, async () => { 
+    const load = button(t('import.button'), '', () => busy(load, line, async () => {
       const { settings, limit_lowered } = await api('POST', '/api/crawler/import', { yaml: file.value });
       // 省かれた項目に前の値を残さない。残すと、書かれていない分類サービスへ送り続けることになる。
-      const { auto_ingest, scheduled, daily_at, time_zone } = now.settings;
-      now.settings = { ...settings, auto_ingest, scheduled, daily_at, time_zone };
+      // サイトを決めて集める設定には、除外とWikipediaの項目がないので、画面では隠れたまま残す。
+      const { auto_ingest, scheduled, daily_at, time_zone, exclude, wikipedia } = now.settings;
+      const hidden = settings.mode === 'sites' ? { exclude, wikipedia } : {};
+      now.settings = { ...settings, ...hidden, auto_ingest, scheduled, daily_at, time_zone };
       drawForm();
       return limit_lowered ? t('import.lowered', { n: number(settings.limit), max: number(now.max_pages) }) : t('import.done');
     }));
