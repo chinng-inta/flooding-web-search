@@ -1,0 +1,475 @@
+// 画面の全体。文字列はすべてtextContentで入れ、HTMLとして解釈させない。
+import { api, login, hasSession, ApiError } from './api.js';
+import { languages, loadLanguage, t, known, language, number, when } from './i18n.js';
+import { h, button, field, check, status, fill } from './dom.js';
+
+const root = document.getElementById('app');
+const ui = { tab: 'links', state: null };
+let poll = 0;
+
+function failed(line, error) {
+  if (error instanceof ApiError && error.code === 'session_expired') { closed('session_expired'); return; }
+  if (error.text) { line.show(error.text, true); return; }
+  const code = error instanceof ApiError ? error.code : 'offline';
+  const detail = error instanceof ApiError && error.detail && language() === 'ja' ? ` ${error.detail}` : '';
+  line.show(t(`error.${code}`) + detail, true);
+}
+
+// busyは、処理の間だけボタンを止め、結果か失敗を同じ場所に出す。
+async function busy(control, line, work) {
+  control.disabled = true;
+  line.show(t('common.working'));
+  try { line.show((await work()) || ''); } catch (error) { failed(line, error); } finally { control.disabled = false; }
+}
+
+function closed(code) {
+  clearInterval(poll);
+  fill(root, h('main', {}, h('section', {},
+    h('h1', {}, t('closed.title')),
+    h('p', {}, t(`error.${code}`)),
+    h('p', {}, t('closed.how')),
+    h('pre', {}, 'fws ui'),
+    h('p', { class: 'quiet' }, t('closed.docker')),
+    h('pre', {}, 'docker compose exec fws fws ui -config /etc/fws/config.yaml'))));
+}
+
+// ---- 接続 ----
+const peerName = (p) => (p.official ? t(`relay.${p.official}`) : new URL(p.url).hostname);
+
+function peerState(p, chosen) {
+  const line = (kind, ...text) => h('span', {}, h('span', { class: `dot ${kind}` }), ...text);
+  if (chosen !== p.selected) return line('waiting', t(chosen ? 'links.willConnect' : 'links.willCut'));
+  if (!p.selected) return line('', t('links.off'));
+  if (p.state === 'connected') return line('connected', t(p.updating ? 'links.updating' : 'links.connected'));
+  if (!p.reason) return line('waiting', t('links.connecting'));
+  const why = t(`reason.${p.reason}`, { version: p.remote_version || '?' });
+  const extra = p.reason === 'refused' && known(`refusal.${p.detail}`) ? ` ${t(`refusal.${p.detail}`)}` : '';
+  const retry = p.retry_at ? h('span', { class: 'hint' }, t('links.retry', { time: when(p.retry_at, { timeStyle: 'medium' }) })) : null;
+  return line('failed', why, extra, retry);
+}
+
+function linksPage() {
+  const line = status();
+  const chosen = new Map(ui.state.peers.map((p) => [p.url, p.selected]));
+  const locked = ui.state.public;
+  const list = h('ul', { class: 'list' });
+  const notes = h('div', { 'aria-live': 'polite' });
+  const save = button(t('links.save'), 'main', () => busy(save, line, async () => {
+    ui.state = await api('PUT', '/api/peers', { selected: [...chosen].filter(([, on]) => on).map(([url]) => url) });
+    return t('links.saved');
+  }).then(draw));
+  const rows = new Map();
+  function draw() {
+    const peers = ui.state.peers;
+    for (const url of [...chosen.keys()]) if (!peers.some((p) => p.url === url)) chosen.delete(url);
+    for (const p of peers) if (!chosen.has(p.url)) chosen.set(p.url, p.selected);
+    const signature = peers.map((p) => p.url + p.key + p.source).join('\n');
+    if (list.dataset.signature !== signature) {
+      list.dataset.signature = signature;
+      rows.clear();
+      fill(list, ...peers.map((p) => {
+        const box = h('input', { type: 'checkbox', disabled: locked });
+        box.addEventListener('change', () => { chosen.set(p.url, box.checked); draw(); });
+        const state = h('div', { class: 'state' });
+        rows.set(p.url, { box, state });
+        return h('li', {}, h('div', { class: 'peer' },
+          h('label', { class: 'check' }, box, h('span', {},
+            h('strong', {}, peerName(p)),
+            h('span', { class: 'tag' }, t(`source.${p.source}`)),
+            p.auth_mode === 'trusted_proxy' ? h('span', { class: 'tag warn' }, t('links.proxied')) : null,
+            h('span', { class: 'hint addr' }, p.url),
+            p.official ? h('span', { class: 'hint' }, t(`relay.${p.official}.note`)) : null,
+            p.auth_mode === 'trusted_proxy' ? h('span', { class: 'hint' }, t('links.proxiedNote')) : null,
+            p.key === 'mismatch' ? h('span', { class: 'notice' }, t('links.keyMismatch')) : null,
+            p.key === 'missing' ? h('span', { class: 'hint' }, t('links.keyMissing')) : null)),
+          state),
+          p.source === 'added' && !locked ? remove(p) : null);
+      }));
+    }
+    for (const p of peers) {
+      const row = rows.get(p.url);
+      row.box.checked = chosen.get(p.url);
+      const next = peerState(p, chosen.get(p.url));
+      if (row.state.textContent !== next.textContent) fill(row.state, next);
+    }
+    const on = peers.filter((p) => chosen.get(p.url));
+    const note = on.length === 0 ? 'links.none' : on.every((p) => p.role === 'reserve') ? 'links.onlyReserve' : '';
+    if (notes.dataset.note !== note) {
+      notes.dataset.note = note;
+      fill(notes, note ? h('div', { class: 'notice' }, t(note)) : null);
+    }
+    save.disabled = locked || peers.every((p) => p.selected === chosen.get(p.url));
+  }
+  function remove(p) {
+    const b = button(t('links.remove'), 'plain', () => busy(b, line, async () => { ui.state = await api('DELETE', '/api/peers', { url: p.url }); draw(); return t('links.removed'); }));
+    return b;
+  }
+  ui.refresh = draw;
+  draw();
+  return [h('section', {},
+    h('h1', {}, t('links.title')), h('p', { class: 'quiet' }, t('links.about')),
+    locked ? h('div', { class: 'notice' }, t('common.public')) : null,
+    list, notes,
+    h('div', { class: 'row' }, save), line,
+    h('p', { class: 'quiet' }, t('links.reach'))),
+  locked ? null : addPeer(draw), locked ? null : resetPanel(draw)];
+}
+
+function addPeer(draw) {
+  const url = h('input', { type: 'url', placeholder: 'wss://relay.example.org:8443/ws', autocomplete: 'off', spellcheck: 'false' });
+  const key = h('input', { placeholder: 'ed25519:…', autocomplete: 'off', spellcheck: 'false' });
+  const mode = h('select', {}, h('option', { value: 'tls_exporter' }, t('add.direct')), h('option', { value: 'trusted_proxy' }, t('add.proxy')));
+  const line = status();
+  const body = () => ({ url: url.value.trim(), peer_id: key.value.trim(), auth_mode: mode.value });
+  const test = button(t('add.test'), '', () => busy(test, line, async () => {
+    const r = await api('POST', '/api/peers/probe', body());
+    if (!r.ok) throw Object.assign(new Error('probe'), { text: t(`reason.${r.reason}`, { version: r.remote_version || '?' }) });
+    return t(mode.value === 'trusted_proxy' ? 'add.okProxy' : 'add.ok');
+  }));
+  const add = button(t('add.save'), 'main', () => busy(add, line, async () => {
+    ui.state = await api('POST', '/api/peers', body());
+    url.value = key.value = '';
+    draw();
+    return t('add.saved');
+  }));
+  return h('section', {}, h('h2', {}, t('add.title')), h('p', { class: 'quiet' }, t('add.about')),
+    field(t('add.url'), url), field(t('add.key'), key, t('add.keyHint')), field(t('add.mode'), mode),
+    h('div', { class: 'row' }, test, add), line);
+}
+
+function resetPanel(draw) {
+  const line = status();
+  const b = button(t('reset.button'), '', () => busy(b, line, async () => { ui.state = await api('POST', '/api/settings/reset'); draw(); return t('reset.done'); }));
+  return h('section', {}, h('h2', {}, t('reset.title')), h('p', { class: 'quiet' }, t('reset.about')), h('div', { class: 'row' }, b), line);
+}
+
+// ---- 検索 ----
+function searchPage() {
+  const query = h('input', { type: 'search', autocomplete: 'off', maxlength: '1000' });
+  const lang = h('input', { placeholder: 'ja, en, …', autocomplete: 'off', maxlength: '40' });
+  const category = h('select', {}, h('option', { value: '' }, t('search.anyCategory')));
+  api('GET', '/api/categories').then((paths) => category.append(...paths.map((p) => h('option', { value: p }, p))), () => {});
+  const line = status(), preview = h('div', {}), results = h('div', {});
+  const review = button(t('search.review'), 'main', () => {});
+  review.type = 'submit';
+  const reset = () => { fill(preview); };
+  query.addEventListener('input', reset);
+  const form = h('form', {}, field(t('search.query'), query, t('search.hint')),
+    h('div', { class: 'pair' }, field(t('search.lang'), lang), field(t('search.category'), category)),
+    h('div', { class: 'row' }, review));
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const text = query.value.trim();
+    if (!text) return;
+    fill(results);
+    busy(review, line, async () => {
+      const r = await api('POST', '/api/guard/check', { query: text });
+      if (query.value.trim() !== text) return '';
+      if (r.blocked) { fill(preview, blockedNote(r.kinds)); return ''; }
+      const sent = r.sent_query;
+      const send = button(t('search.send'), 'main', () => busy(send, line, async () => {
+        const out = await api('POST', '/api/search', { query: sent, lang: lang.value.trim(), category: category.value });
+        show(out);
+        return '';
+      }));
+      fill(preview, h('div', { class: 'sent' }, h('span', { class: 'quiet' }, t('search.willSend')), h('strong', {}, sent),
+        r.replaced ? h('p', {}, t('search.replaced')) : null,
+        h('p', { class: 'quiet' }, t(ui.state.connections ? 'search.goesTo' : 'search.localOnly')), h('div', { class: 'row' }, send)));
+      send.focus();
+      return '';
+    });
+  });
+  function show(out) {
+    fill(results, h('section', {}, h('h2', {}, t('search.count', { n: number(out.hits.length) })),
+      out.partial ? h('p', { class: 'quiet' }, t('search.partial')) : null,
+      out.hits.length === 0 ? h('p', {}, t('search.zero')) : null,
+      h('ul', { class: 'list' }, ...out.hits.map(hit))));
+  }
+  return [h('section', {}, h('h1', {}, t('search.title')), form, preview, line), results];
+}
+
+const blockedNote = (kinds) => h('div', { class: 'notice' }, h('p', {}, t('search.blocked')),
+  h('ul', {}, ...kinds.map((k) => h('li', {}, t(`kind.${k}`)))), h('p', {}, t('search.blockedHow')));
+
+// safeURLは、http・https以外の行き先を開かせない。
+function safeURL(raw) {
+  try { const u = new URL(raw); return u.protocol === 'http:' || u.protocol === 'https:' ? u : null; } catch { return null; }
+}
+const link = (raw, text) => {
+  const u = safeURL(raw);
+  return u ? h('a', { href: u.href, target: '_blank', rel: 'noopener noreferrer nofollow' }, text) : h('strong', {}, text);
+};
+function hit(x) {
+  const u = safeURL(x.url);
+  const trusted = (x.sources || []).some((s) => s.trusted);
+  return h('li', { class: 'hit' }, link(x.url, x.title || x.url), h('div', { class: 'addr' }, u ? u.host + u.pathname : x.url),
+    x.description ? h('p', {}, x.description.length > 300 ? `${x.description.slice(0, 300)}…` : x.description) : null,
+    h('div', { class: 'quiet' }, t(x.peer_id === ui.state.peer_id ? 'search.fromMine' : trusted ? 'search.fromTrusted' : 'search.fromPeer', { peer: x.peer_id.slice(8, 20) })));
+}
+
+// ---- 設定 ----
+function prefsPage() {
+  const locked = ui.state.public;
+  return [locked ? h('div', { class: 'notice' }, t('common.public')) : null, languagePanel(), guardPanel(), servePanel(locked), crawlerPanel(locked), aboutPanel()];
+}
+
+function languagePanel() {
+  const line = status();
+  const pick = h('select', {}, ...Object.entries(languages).map(([id, name]) => h('option', { value: id, lang: id, selected: id === language() }, name)));
+  pick.addEventListener('change', () => busy(pick, line, async () => {
+    ui.state = await api('PUT', '/api/language', { language: pick.value });
+    await loadLanguage(ui.state.language);
+    render();
+    return '';
+  }));
+  return h('section', {}, h('h2', {}, t('language.title')), field(t('language.label'), pick, t('language.hint')), line);
+}
+
+function guardPanel() {
+  const box = h('section', {}, h('h2', {}, t('guard.title')), h('p', { class: 'quiet' }, t('guard.about')));
+  const line = status(), body = h('div', {});
+  box.append(body, line);
+  let now;
+  const save = async (next) => { now = await api('PUT', '/api/guard', next); draw(); return t('common.saved'); };
+  function draw() {
+    const word = h('input', { autocomplete: 'off', maxlength: '80' }), to = h('input', { autocomplete: 'off', maxlength: '80' });
+    const action = h('select', {}, h('option', { value: 'block' }, t('guard.block')), h('option', { value: 'replace' }, t('guard.replace')));
+    const toField = field(t('guard.to'), to, t('guard.toHint'));
+    toField.hidden = true;
+    action.addEventListener('change', () => { toField.hidden = action.value !== 'replace'; });
+    const add = button(t('guard.add'), 'main', () => busy(add, line, () => save({ words: [...now.words, { word: word.value, action: action.value, replace: action.value === 'replace' ? to.value : '' }], allow: now.allow })));
+    fill(body,
+      now.words.length ? h('ul', { class: 'list' }, ...now.words.map((w, i) => {
+        const drop = button(t('guard.remove'), 'plain', () => busy(drop, line, () => save({ words: now.words.filter((_, j) => j !== i), allow: now.allow })));
+        drop.setAttribute('aria-label', `${t('guard.remove')}: ${w.word}`);
+        const what = w.action === 'block' ? t('guard.isBlocked') : w.replace ? t('guard.isReplaced', { to: w.replace }) : t('guard.isRemoved');
+        return h('li', { class: 'peer' }, h('label', {}, h('strong', { class: 'addr' }, w.word), h('span', { class: 'hint addr' }, what)), drop);
+      })) : h('p', {}, t('guard.empty')),
+      h('div', { class: 'pair' }, field(t('guard.word'), word), field(t('guard.action'), action)), toField, h('div', { class: 'row' }, add),
+      h('h3', {}, t('guard.kinds')), h('p', { class: 'quiet' }, t('guard.kindsAbout')),
+      ...now.kinds.map((k) => {
+        const box = check(t(`kind.${k}`), !now.allow.includes(k), () => busy(box.input, line, async () => {
+          try { return await save({ words: now.words, allow: now.kinds.filter((x) => (x === k ? !box.input.checked : now.allow.includes(x))) }); } catch (e) { box.input.checked = !box.input.checked; throw e; }
+        }));
+        return box;
+      }),
+      h('p', { class: 'quiet' }, t('guard.stored')));
+  }
+  api('GET', '/api/guard').then((v) => { now = v; draw(); }, (e) => failed(line, e));
+  return box;
+}
+
+function servePanel(locked) {
+  const line = status(), ask = h('div', {});
+  const send = (serve) => async () => { ui.state = await api('PUT', '/api/serve', { serve, confirm: serve }); draw(); return t(serve ? 'serve.started' : 'serve.stopped'); };
+  const box = check(t('serve.label'), false, () => {
+    if (!box.input.checked) { fill(ask); busy(box.input, line, send(false)).then(draw); return; }
+    box.input.checked = false;
+    const yes = button(t('serve.yes'), 'main', () => busy(yes, line, send(true))), no = button(t('common.cancel'), '', () => { fill(ask); box.input.focus(); });
+    fill(ask, h('div', { class: 'notice' }, h('p', {}, t('serve.ask', { n: number(ui.state.documents || 0) })), ui.state.auto_ingest ? h('p', {}, t('serve.askAuto')) : null, h('div', { class: 'row' }, yes, no)));
+    yes.focus();
+  });
+  box.input.disabled = locked;
+  const now = h('p', { class: 'quiet' });
+  function draw() { box.input.checked = ui.state.serve; now.textContent = t(ui.state.serve ? 'serve.on' : 'serve.off'); fill(ask); }
+  draw();
+  return h('section', {}, h('h2', {}, t('serve.title')), box, now, ask, line);
+}
+
+function aboutPanel() {
+  const s = ui.state;
+  return h('section', {}, h('h2', {}, t('about.title')), h('dl', {},
+    h('dt', {}, t('about.key')), h('dd', {}, s.peer_id), h('dt', {}, t('about.documents')), h('dd', {}, number(s.documents || 0)),
+    h('dt', {}, t('about.version')), h('dd', {}, s.version), h('dt', {}, t('about.source')), h('dd', {}, link(s.source, s.source))));
+}
+
+// ---- クローラー ----
+function crawlerPanel(locked) {
+  const box = h('section', {}, h('h2', {}, t('crawl.title')), h('p', { class: 'quiet' }, t('crawl.about')));
+  const report = h('div', { 'aria-live': 'polite' }), form = h('div', {}), line = status(), pending = h('div', {});
+  box.append(report, pending, form);
+  let now, showing = false;
+  const act = (b, path, done) => busy(b, line, async () => { now = await api('POST', path); return t(done); }).then(drawReport);
+
+  function drawReport() {
+    const parts = [], last = now.last;
+    if (now.running) {
+      parts.push(h('p', {}, h('span', { class: 'dot waiting' }), t('crawl.running', { time: when(now.running.started_at) })));
+      const stop = button(t('crawl.stop'), '', () => act(stop, '/api/crawler/stop', 'crawl.stopping'));
+      parts.push(h('div', { class: 'row' }, stop));
+    } else if (last) {
+      parts.push(h('p', {}, t(`crawl.result.${last.result}`, { time: when(last.finished_at) })), h('dl', {},
+        h('dt', {}, t('crawl.fetched')), h('dd', {}, number(last.fetched)), h('dt', {}, t('crawl.records')), h('dd', {}, number(last.records)),
+        h('dt', {}, t('crawl.ingested')), h('dd', {}, number(last.ingested)), h('dt', {}, t('crawl.excluded')), h('dd', {}, number(last.excluded)),
+        h('dt', {}, t('crawl.failedSites')), h('dd', {}, number(last.failed))));
+      const skipped = Object.entries(last.skipped || {});
+      if (skipped.length) parts.push(h('details', {}, h('summary', {}, t('crawl.skipped')), h('ul', {}, ...skipped.map(([k, n]) => h('li', {}, `${k.startsWith('http_') ? t('skip.http', { code: k.slice(5) }) : t(`skip.${k}`)}: ${number(n)}`)))));
+      if (last.error) parts.push(h('details', {}, h('summary', {}, t('crawl.detail')), h('p', { class: 'addr' }, last.error)));
+    }
+    if (now.next) parts.push(h('p', { class: 'quiet' }, t('crawl.next', { time: when(now.next) })));
+    if (now.pending && !showing) {
+      const open = button(t('crawl.review', { n: number(now.pending) }), 'main', () => busy(open, line, async () => { showing = true; await drawPending(); drawReport(); return ''; }));
+      parts.push(h('div', { class: 'row' }, open));
+    }
+    fill(report, ...parts);
+    if (run) run.disabled = locked || !!now.running || !now.settings.mode;
+  }
+
+  async function drawPending() {
+    const r = await api('GET', '/api/crawler/pending');
+    now.pending = r.total;
+    if (!r.total) { showing = false; fill(pending); return; }
+    const boxes = r.items.map((x) => h('input', { type: 'checkbox', checked: true, 'aria-label': x.title }));
+    const keys = (on) => r.items.filter((_, i) => boxes[i].checked === on).map((x) => x.key);
+    const decide = (b, approve, discard) => busy(b, line, async () => {
+      const out = await api('POST', '/api/crawler/pending', { approve, discard });
+      await drawPending(); drawReport();
+      return t('pending.done', { n: number(out.added), x: number(out.excluded) });
+    });
+    const yes = button(t('pending.approve'), 'main', () => decide(yes, keys(true), keys(false)));
+    const no = button(t('pending.discard'), '', () => decide(no, [], r.items.map((x) => x.key)));
+    const hide = button(t('common.close'), 'plain', () => { showing = false; fill(pending); drawReport(); });
+    fill(pending, h('h3', {}, t('pending.title', { n: number(r.items.length), total: number(r.total) })),
+      h('p', { class: 'quiet' }, t(ui.state.serve ? 'pending.public' : 'pending.private')),
+      h('ul', { class: 'list' }, ...r.items.map((x, i) => h('li', { class: 'peer hit' }, boxes[i], h('div', {}, link(x.url, x.title), h('div', { class: 'addr' }, x.url),
+        x.categories ? h('div', { class: 'quiet' }, x.categories.join(', ')) : null)))),
+      h('div', { class: 'row' }, yes, no, hide));
+  }
+
+  let run;
+  function drawForm() {
+    const s = now.settings;
+    const option = (v, text, now) => h('option', { value: v, selected: v === now }, text);
+    const mode = h('select', {}, option('sites', t('crawl.sites'), s.mode), option('web', t('crawl.web'), s.mode));
+    const seeds = h('textarea', { placeholder: 'https://www.example.com/', spellcheck: 'false' }, (s.seeds || []).join('\n'));
+    const wikipedia = h('input', { value: (s.wikipedia || []).join(', '), placeholder: 'ja, en' });
+    const exclude = h('textarea', { placeholder: 'example.org', spellcheck: 'false' }, (s.exclude || []).join('\n'));
+    const limit = h('input', { type: 'number', min: '1', max: String(now.max_pages), value: String(s.limit || 50) });
+    const agent = h('input', { value: s.agent || '', placeholder: 'my-crawler/1.0 (+https://www.example.net/bot)', spellcheck: 'false' });
+    const provider = h('select', {}, option('none', t('classify.none'), s.provider || 'none'), ...now.providers.map((p) => option(p.id, { jev: 'Jev (TypeSafe AI)', openai: 'OpenAI', gemini: 'Gemini' }[p.id], s.provider)));
+    const model = h('input', { value: s.model || '', autocomplete: 'off', maxlength: '100' });
+    const threshold = h('input', { type: 'number', min: '0.05', max: '1', step: '0.05', value: String(s.threshold || 0.5) });
+    const handling = h('select', {}, option('check', t('crawl.byHand'), s.auto_ingest ? 'auto' : 'check'), option('auto', t('crawl.auto'), s.auto_ingest ? 'auto' : 'check'));
+    const daily = check(t('crawl.daily'), !!s.scheduled, () => {});
+    const at = h('input', { type: 'time', value: s.daily_at || '04:00' });
+    const zone = s.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const classify = h('div', {}), web = h('div', {}), ask = h('div', {});
+
+    let filled = false;
+    function toggle() {
+      web.hidden = mode.value !== 'web';
+      const none = provider.options[0];
+      none.disabled = mode.value === 'web';
+      // 広げる集め方では分類が要る。画面が選んだだけなら、戻したときに元へ戻す。
+      if (none.disabled && provider.value === 'none') { provider.value = 'jev'; filled = true; }
+      else if (!none.disabled && filled) { provider.value = 'none'; filled = false; }
+      const p = now.providers.find((x) => x.id === provider.value);
+      classify.hidden = !p;
+      if (p) { model.placeholder = t('classify.default', { model: p.model }); drawKey(p); }
+    }
+    const keyBox = h('div', {}), keyLine = status();
+    function drawKey(p) {
+      const update = async (b, method, body, done) => busy(b, keyLine, async () => { const fresh = await api(method, `/api/keys/${p.id}`, body); now.providers = fresh.providers; drawKey(now.providers.find((x) => x.id === p.id)); return t(done); });
+      const input = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false' });
+      const keep = button(t('key.save'), '', () => update(keep, 'PUT', { key: input.value }, 'key.saved'));
+      const test = button(t('key.test'), '', () => busy(test, keyLine, async () => t('key.ok', { model: (await api('POST', `/api/keys/${p.id}/test`, { model: model.value.trim() })).model })));
+      const drop = button(t('key.delete'), '', () => update(drop, 'DELETE', undefined, 'key.deleted'));
+      for (const b of [keep, test, drop]) b.disabled = locked;
+      fill(keyBox, h('p', {}, t(`key.${p.key}`)), field(t(p.key === 'file' ? 'key.replace' : 'key.label'), input, t('key.hint')),
+        h('div', { class: 'row' }, keep, p.key !== 'none' ? test : null, p.key === 'file' ? drop : null),
+        p.key === 'file' && p.has_env ? h('p', { class: 'quiet' }, t('key.fallsBack')) : null,
+        p.key !== 'none' ? h('p', { class: 'quiet' }, t('key.testNote')) : null);
+    }
+    provider.addEventListener('change', () => { filled = false; keyLine.show(''); toggle(); });
+    mode.addEventListener('change', toggle);
+    fill(web, field(t('crawl.wikipedia'), wikipedia, t('crawl.wikipediaHint')), field(t('crawl.exclude'), exclude, t('crawl.excludeHint')));
+    fill(classify, h('p', { class: 'quiet' }, t('classify.about')), keyBox, keyLine, h('div', { class: 'pair' }, field(t('classify.model'), model), field(t('classify.threshold'), threshold)));
+
+    const words = (text) => text.split(/[\s,]+/).filter(Boolean);
+    const collect = () => ({
+      mode: mode.value, seeds: words(seeds.value), wikipedia: mode.value === 'web' ? words(wikipedia.value) : [], exclude: mode.value === 'web' ? words(exclude.value) : [],
+      limit: Math.trunc(Number(limit.value)) || 0, agent: agent.value.trim(), provider: provider.value, model: provider.value === 'none' ? '' : model.value.trim(), threshold: Number(threshold.value) || 0,
+      auto_ingest: handling.value === 'auto', scheduled: daily.input.checked, daily_at: at.value, time_zone: zone,
+    });
+    const store = (confirm) => async () => {
+      try {
+        now = await api('PUT', '/api/crawler', { settings: collect(), confirm });
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== 'confirm_auto') throw e;
+        const yes = button(t('crawl.autoYes'), 'main', () => busy(yes, line, store(true))), no = button(t('common.cancel'), '', () => fill(ask));
+        fill(ask, h('div', { class: 'notice' }, h('p', {}, t('crawl.autoAsk')), h('div', { class: 'row' }, yes, no)));
+        yes.focus();
+        return '';
+      }
+      fill(ask);
+      ui.state = await api('GET', '/api/state');
+      drawReport();
+      return t('common.saved');
+    };
+    const save = button(t('common.save'), 'main', () => busy(save, line, store(false)));
+    save.disabled = locked;
+    run = button(t('crawl.run'), '', () => act(run, '/api/crawler/run', 'crawl.started'));
+    const file = h('textarea', { spellcheck: 'false' });
+    const load = button(t('import.button'), '', () => busy(load, line, async () => { const v = await api('POST', '/api/crawler/import', { yaml: file.value }); now.settings = { ...now.settings, ...v }; drawForm(); return t('import.done'); }));
+    fill(form, h('h3', {}, t('crawl.settings')),
+      field(t('crawl.mode'), mode, t('crawl.modeHint')), field(t('crawl.seeds'), seeds, t('crawl.seedsHint')), web,
+      h('div', { class: 'pair' }, field(t('crawl.limit'), limit), field(t('crawl.handling'), handling)),
+      field(t('crawl.agent'), agent, t('crawl.agentHint')),
+      field(t('classify.title'), provider), classify,
+      daily, field(t('crawl.at', { zone }), at), ask,
+      h('div', { class: 'row' }, save, run), h('p', { class: 'quiet' }, t('crawl.runHint')), line,
+      locked ? null : h('details', {}, h('summary', {}, t('import.title')), field(t('import.label'), file, t('import.hint')), h('div', { class: 'row' }, load)));
+    toggle();
+    drawReport();
+  }
+  api('GET', '/api/crawler').then((v) => { now = v; drawForm(); }, (e) => { box.append(line); failed(line, e); });
+  ui.refresh = async () => {
+    if (!now) return;
+    const was = now.running;
+    const fresh = await api('GET', '/api/crawler');
+    now = { ...fresh, settings: now.settings, providers: now.providers };
+    if (!showing || was && !now.running) drawReport();
+  };
+  return box;
+}
+
+// ---- 全体 ----
+const pages = { search: searchPage, links: linksPage, prefs: prefsPage };
+
+function render() {
+  document.documentElement.lang = language();
+  ui.refresh = null;
+  const panel = h('main', { role: 'tabpanel', id: 'panel', 'aria-labelledby': `tab-${ui.tab}` });
+  const tabs = Object.keys(pages).map((id) => h('button', { type: 'button', role: 'tab', id: `tab-${id}`, 'aria-selected': String(id === ui.tab), 'aria-controls': 'panel', tabindex: id === ui.tab ? '0' : '-1' }, t(`tab.${id}`)));
+  tabs.forEach((b, i) => {
+    b.addEventListener('click', () => go(Object.keys(pages)[i]));
+    b.addEventListener('keydown', (e) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (step) { go(Object.keys(pages)[(i + step + tabs.length) % tabs.length]); document.getElementById(`tab-${ui.tab}`).focus(); }
+    });
+  });
+  fill(root, h('header', {}, h('div', { class: 'bar' }, h('span', { class: 'brand' }, 'flooding-web-search'), h('div', { role: 'tablist', 'aria-label': t('tab.label') }, ...tabs))), panel);
+  fill(panel, ...pages[ui.tab]());
+}
+function go(tab) { ui.tab = tab; render(); }
+
+async function start() {
+  await loadLanguage('en');
+  const code = location.hash.slice(1);
+  if (code) history.replaceState(null, '', location.pathname);
+  try {
+    if (code) await login(code);
+    if (!hasSession()) { closed('session_expired'); return; }
+    ui.state = await api('GET', '/api/state');
+    await loadLanguage(ui.state.language);
+  } catch (e) {
+    closed(e instanceof ApiError ? e.code : 'offline');
+    return;
+  }
+  render();
+  poll = setInterval(async () => {
+    if (document.hidden) return;
+    try { ui.state = await api('GET', '/api/state'); if (ui.refresh) await ui.refresh(); } catch (e) { if (e instanceof ApiError && e.code === 'session_expired') closed(e.code); }
+  }, 3000);
+}
+start();

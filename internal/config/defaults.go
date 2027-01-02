@@ -172,6 +172,8 @@ const (
 	UILinkTimeout    = 5 * time.Minute
 	UISessionTimeout = 12 * time.Hour
 	MaxUISessions    = 16
+	// 検索と、分類サービスの試験が終わるまで待てる長さ。
+	UIRequestTimeout = 45 * time.Second
 	MaxUIBodyBytes   = 2 << 20
 	MaxAPIKeyBytes   = 4096
 )

@@ -176,7 +176,7 @@ func crawl(path, out string, attached bool) error {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("使い方: fws crawl|ingest|delete|search|protect|mcp|keygen|dictionary|status|health|metrics|version")
+		return fmt.Errorf("使い方: fws crawl|ingest|delete|search|ui|protect|mcp|keygen|dictionary|status|health|metrics|version")
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -331,6 +331,8 @@ func run(args []string) error {
 		return get(*endpoint, "/v1/search?"+v.Encode())
 	case "protect":
 		return protect(f, args[1:])
+	case "ui":
+		return ui(f, args[1:])
 	case "mcp":
 		endpoint := f.String("api", "http://127.0.0.1:8080", "ローカルAPI")
 		if e := f.Parse(args[1:]); e != nil {

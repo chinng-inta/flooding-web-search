@@ -39,6 +39,12 @@ func admin(mux *http.ServeMux, n *node.Node, o Options) {
 	if o.Guard != nil {
 		guard(mux, o.Guard, protect)
 	}
+	if o.UILink != nil {
+		mux.HandleFunc("POST /v1/admin/ui-link", protect(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			jsonResponse(w, 200, map[string]string{"url": o.UILink()})
+		}))
+	}
 	started := time.Now().UTC()
 	mux.HandleFunc("GET /v1/admin/status", protect(func(w http.ResponseWriter, r *http.Request) {
 		reasons := notReady(r.Context(), n, o)

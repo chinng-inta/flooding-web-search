@@ -253,6 +253,9 @@ func (r *Runner) Start(ctx context.Context, scheduled bool) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if e := ctx.Err(); e != nil {
+		return e // 停止処理が始まってからは動かさない
+	}
 	if r.running != nil {
 		return ErrRunning
 	}
@@ -588,7 +591,19 @@ func (r *Runner) Resolve(ctx context.Context, approve, discard []string) (added,
 			return 0, 0, e
 		}
 	}
-	return added, excluded, r.writePending(rest)
+	if e = r.writePending(rest); e != nil {
+		return added, excluded, e
+	}
+	// 前回の結果の「索引に入れた件数」に、確認して入れた分を足す。
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.state.Last != nil && r.running == nil {
+		r.state.Last.Ingested += added
+		if e := r.persist(); e != nil {
+			slog.Warn("巡回の記録の保存に失敗", "error", e, "peer_id", "", "query_id", "", "hops_remaining", 0)
+		}
+	}
+	return added, excluded, nil
 }
 
 // Keyは確認待ちの1件を指す名前。

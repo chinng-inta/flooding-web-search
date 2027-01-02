@@ -36,6 +36,8 @@ type Options struct {
 	Certificate func() *Certificate
 	// Guardは検索語の保護の設定。nilなら設定の窓口を出さない。
 	Guard *queryguard.Guard
+	// UILinkは画面を1回だけ開けるリンクを作る。画面が無効ならnil。
+	UILink func() string
 }
 
 // Certificateは状態一覧に載せる証明書の状態。

@@ -1,0 +1,23 @@
+// 画面の鍵は、このタブの中だけに置く。Cookieは、同じPCのほかのポートにも送られるため使わない。
+const slot = 'fws-session';
+
+export class ApiError extends Error {
+  constructor(code, detail, body) { super(code); this.code = code; this.detail = detail; this.body = body; }
+}
+export const hasSession = () => !!sessionStorage.getItem(slot);
+
+export async function api(method, path, body) {
+  const headers = { Authorization: `Bearer ${sessionStorage.getItem(slot) || ''}` };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', credentials: 'omit', redirect: 'error' });
+  const out = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401) sessionStorage.removeItem(slot);
+    throw new ApiError((out && out.code) || 'unknown', out && out.detail, out);
+  }
+  return out;
+}
+export async function login(code) {
+  sessionStorage.removeItem(slot);
+  sessionStorage.setItem(slot, (await api('POST', '/api/session', { code })).key);
+}

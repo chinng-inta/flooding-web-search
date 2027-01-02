@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/chinng-inta/flooding-web-search/internal/alert"
 	"github.com/chinng-inta/flooding-web-search/internal/api"
 	"github.com/chinng-inta/flooding-web-search/internal/config"
+	"github.com/chinng-inta/flooding-web-search/internal/crawljob"
 	"github.com/chinng-inta/flooding-web-search/internal/dictionary"
 	"github.com/chinng-inta/flooding-web-search/internal/exclusion"
 	"github.com/chinng-inta/flooding-web-search/internal/identity"
@@ -30,6 +32,7 @@ import (
 	"github.com/chinng-inta/flooding-web-search/internal/transport"
 	"github.com/chinng-inta/flooding-web-search/internal/transport/ws"
 	"github.com/chinng-inta/flooding-web-search/internal/version"
+	"github.com/chinng-inta/flooding-web-search/internal/webui"
 )
 
 // runはstopの終了を停止の合図とし、進行中の処理を順に終えてから戻る。
@@ -130,7 +133,7 @@ func run(stop context.Context, path string) error {
 			}
 		}
 	}()
-	errs := make(chan error, 2)
+	errs := make(chan error, 3)
 	options := api.Options{Guard: protected, NotReady: func() []string { return notReady(c, t) }}
 	options.Certificate = func() *api.Certificate {
 		s, ok := t.Certificate(false)
@@ -148,6 +151,50 @@ func run(stop context.Context, path string) error {
 	}
 	apiCtx, stopAPI := context.WithCancel(ctx)
 	defer stopAPI()
+	links := peering.New(t, n)
+	crawlCtx, stopCrawl := context.WithCancel(ctx)
+	defer stopCrawl()
+	crawl := &crawljob.Runner{
+		Dir: c.CrawlerDir(), Bin: crawljob.FindBinary(), Keys: crawljob.Keys{Dir: c.ClassifierKeyDir()},
+		Settings: func() settings.Crawler { return store.Get().Crawler },
+		Filter: func(recs []record.Record) ([]record.Record, int) {
+			kept, excluded, _ := n.FilterExcluded(recs)
+			return kept, excluded
+		},
+		Ingest: func(ctx context.Context, recs []record.Record) (int, int, error) {
+			kept, excluded, _ := n.FilterExcluded(recs)
+			if _, e := n.Upsert(ctx, kept); e != nil {
+				return 0, excluded, e
+			}
+			return len(kept), excluded, nil
+		},
+	}
+	if e = crawl.Open(); e != nil {
+		return fmt.Errorf("巡回の記録: %w", e)
+	}
+	uiDone := make(chan struct{})
+	if c.UI.Listen == "" {
+		close(uiDone)
+	} else {
+		screen := &webui.Server{Node: n, Settings: store, Links: links, Prober: t, Guard: protected, Crawler: crawl, Context: crawlCtx}
+		h := screen.Handler()
+		l, e := net.Listen("tcp", c.UI.Listen)
+		if e != nil {
+			return fmt.Errorf("ui.listen: %w", e)
+		}
+		address := l.Addr().(*net.TCPAddr)
+		if !address.IP.IsLoopback() {
+			slog.Warn("画面を、このPCの外からも届きうるアドレスで待ち受ける。コンテナでは、ポートの公開先を127.0.0.1に限ること", "listen", address.String(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
+		}
+		slog.Info("画面の待ち受けを開始。fws uiで開く", "listen", address.String(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
+		options.UILink = func() string { return screen.Link(strconv.Itoa(address.Port)) }
+		go func() {
+			defer close(uiDone)
+			if e := webui.Serve(apiCtx, l, h); e != nil {
+				errs <- e
+			}
+		}()
+	}
 	apiDone := make(chan error, 1)
 	go func() { apiDone <- api.Serve(apiCtx, c.APIListen, n, options) }()
 	mcpDone := make(chan struct{})
@@ -180,11 +227,18 @@ func run(stop context.Context, path string) error {
 		monitor := &alert.CertificateMonitor{Check: func() (transport.CertificateStatus, bool) { return t.Certificate(true) }, WarnBefore: c.Alerts.CertificateWarnBefore, Send: alert.Webhook(c.Alerts.WebhookURL), PeerID: id.PeerID()}
 		go monitor.Run(ctx, config.CertificateReloadInterval)
 	}
-	links := peering.New(t, n)
 	links.Set(store.Peers(store.Get()))
 	linksDone := make(chan struct{})
 	go func() { defer close(linksDone); links.Run(ctx) }()
 	defer func() { cancel(); <-linksDone }()
+	crawlDone := make(chan struct{})
+	go func() {
+		defer close(crawlDone)
+		if store.Locked() {
+			return // 公開ピアでは、画面の設定で巡回しない
+		}
+		crawl.Loop(crawlCtx)
+	}()
 	slog.Info("ノード起動", "version", version.String(), "source", version.Source(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0, "public", c.Public, "serve", serving, "api", c.APIListen)
 	apiRunning := true
 	select {
@@ -204,6 +258,7 @@ func run(stop context.Context, path string) error {
 	// 4. APIの応答を書き終える。記録の保存と索引を閉じるのは、その後のdeferで行う。
 	started := time.Now()
 	slog.Info("停止処理を開始", "drain_timeout", c.Limits.DrainTimeout.String(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
+	stopCrawl() // 集めた分を残して止まる
 	n.StopAccepting()
 	t.StopAccepting()
 	wait, done := context.WithTimeout(ctx, c.Limits.DrainTimeout)
@@ -215,7 +270,9 @@ func run(stop context.Context, path string) error {
 	t.Shutdown()
 	n.Close()
 	stopAPI()
+	<-crawlDone
 	<-mcpDone
+	<-uiDone
 	if apiRunning {
 		<-apiDone
 	}
