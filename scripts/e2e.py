@@ -30,6 +30,15 @@ def cli(node, *args):
     return compose("exec", "-T", node, "fws", *args).stdout
 
 
+def wait_listening(node, port):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if compose("exec", "-T", node, "nc", "-z", "127.0.0.1", str(port), check=False).returncode == 0:
+            return
+        time.sleep(0.2)
+    raise AssertionError(f"{node}が受け付けを始めませんでした")
+
+
 def wait_connected(expected):
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
@@ -190,6 +199,8 @@ dictionary_file: /dictionary/ipa.dict
     # nginxは起動時にoriginの名前を引けないと終了し、再起動でIPが変わり得るため、originを先に起動する。
     compose("up", "-d", "proxy-origin")
     compose("up", "-d", "proxy-edge")
+    # nginxが名前を引く前にoriginを止めると、nginxは終了する。受け付けを始めるまで待つ。
+    wait_listening("proxy-edge", 443)
     edge_container = compose("ps", "-q", "proxy-edge").stdout.strip()
     edge_ip = json.loads(subprocess.run(["docker", "inspect", edge_container], check=True, capture_output=True,
                                        text=True, encoding="utf-8").stdout)[0]["NetworkSettings"]["Networks"][PROJECT+"_proxy-backend"]["IPAddress"]
