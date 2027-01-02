@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Patternは、書式から見分ける種類。
@@ -84,7 +86,8 @@ var (
 	urlSecret    = regexp.MustCompile(`[?&](?:sig|signature|code|auth|session|sessionid)=[^\s&]{8,}`)
 	address      = regexp.MustCompile(`[0-9]{1,3}(?:\.[0-9]{1,3}){3}`)
 	internalHost = regexp.MustCompile(`(?:^|[^a-z0-9.-])((?:[a-z0-9-]+\.)+(?:internal|corp|lan|intranet|local|localdomain|home\.arpa))\.?(?:$|[^a-z0-9.-])`)
-	userPath     = regexp.MustCompile(`(?:[a-z]:[\\/]users[\\/]|/home/|/users/)([a-z0-9._-]+)`)
+	// 利用者ごとのフォルダーの親。日本語の環境では「\」が「¥」になることがあり、プログラムの中では2つ重なる。
+	homes = regexp.MustCompile(`[\\/¥₩]+(?:home|users|ゆーざー|documents and settings)[\\/¥₩]+`)
 )
 
 func digits(s string) string {
@@ -234,13 +237,40 @@ func isInternal(s string) bool {
 	}
 }
 
-var publicUsers = []string{"user", "username", "users", "you", "yourname", "your-name", "me", "root", "runner", "ubuntu", "pi", "public", "default", "linuxbrew", "node", "shared", "name", "..."}
+var publicUsers = []string{"user", "username", "users", "you", "yourname", "your-name", "me", "root", "runner", "ubuntu", "pi", "public", "default", "linuxbrew", "node", "shared", "name", "env",
+	"all users", "default user", "user name", "your name", "ゆーざー", "ゆーざ", "ゆーざー名", "ゆーざ名", "利用者名", "名前"} // foldで変えた後の形
 
 func isUserPath(s string) bool {
-	for _, m := range userPath.FindAllStringSubmatch(s, -1) {
-		if !slices.Contains(publicUsers, m[1]) {
+	for {
+		m := homes.FindStringIndex(s)
+		if m == nil {
+			return false
+		}
+		if name := userName(s[m[1]:]); name != "" && !slices.Contains(publicUsers, name) {
 			return true
 		}
+		_, n := utf8.DecodeLastRuneInString(s[:m[1]])
+		s = s[m[1]-n:] // 最後の区切りは、次の場所の始まりでもあるので残す
 	}
-	return false
 }
+
+// userNameは、フォルダーの親に続く利用者名を返す。利用者名がなければ空。
+func userName(s string) string {
+	// 次の区切りまでが、空白も含めて1つの名前。「user 山田」を「user」と見て通さない。
+	// 区切りの前が空白なら、名前の後ろに別の文や場所が続いている。
+	if i := strings.IndexAny(s, `\/¥₩"*?<>|:`+"\n"); i > 0 && s[i] != ':' && strings.TrimSpace(s[:i]) == s[:i] {
+		return bare(s[:i])
+	}
+	// 区切りがなければ、どこまでが名前か決められない。「/home/user の容量」を止めないよう、最初の語で見る。
+	word := s
+	if i := strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`\/¥₩"*?<>|:`, r) }); i >= 0 {
+		word = s[:i]
+	}
+	if i := strings.IndexFunc(word, func(r rune) bool { return r >= utf8.RuneSelf }); i > 0 && slices.Contains(publicUsers, bare(word[:i])) {
+		word = word[:i] // 「/home/userの容量」のように、説明が空白なしで続く
+	}
+	return bare(word)
+}
+
+// bareは、%USERNAME%や$USERのような、置き換える場所を表す記号を外す。
+func bare(name string) string { return strings.Trim(name, " .,;()[]{}%$'`、。「」") }

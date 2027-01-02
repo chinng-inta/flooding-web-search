@@ -66,7 +66,7 @@ type fixture struct {
 func open(t *testing.T, dir, agent string) *fixture {
 	t.Helper()
 	f := &fixture{set: settings.Crawler{Mode: settings.CrawlSites, Agent: agent + "/1.0 (+https://www.example.net/bot)", Seeds: []string{"https://e.test/"}, Limit: 5}}
-	f.Runner = &Runner{Dir: dir, Bin: os.Args[0], Keys: Keys{filepath.Join(dir, "keys")}, Settings: func() settings.Crawler { return f.set },
+	f.Runner = &Runner{Dir: dir, Bin: os.Args[0], Keys: Keys{dir + "-keys"}, Settings: func() settings.Crawler { return f.set },
 		Filter: func(in []record.Record) ([]record.Record, int) {
 			var kept []record.Record
 			for _, r := range in {
@@ -234,6 +234,9 @@ func TestLeftoverIsReclaimedBeforeNextRun(t *testing.T) {
 	const old = `{"url":"https://e.test/old","title":"old"}` + "\n"
 	dir := t.TempDir()
 	f := open(t, dir, "ok")
+	if e := f.claim(); e != nil {
+		t.Fatal(e)
+	}
 	pending := f.file("pending.jsonl")
 	if e := os.Mkdir(pending, 0o700); e != nil { // 読み書きできない状態を作る
 		t.Fatal(e)
@@ -264,6 +267,7 @@ func TestLeftoverIsReclaimedBeforeNextRun(t *testing.T) {
 	// 記録がない、壊れている、失敗で終わっている場合も、起動したときに移す。
 	for _, state := range []string{"", "{", `{"last":{"result":"failed"}}`} {
 		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, ownerFile), nil, 0o600)
 		if state != "" {
 			_ = os.WriteFile(filepath.Join(dir, "state.json"), []byte(state), 0o600)
 		}
@@ -327,6 +331,59 @@ func TestPendingLimitAppliesToAutoIngest(t *testing.T) {
 		t.Error("上限の手前で始めない", e)
 	}
 	f.Wait()
+}
+
+// fwsdが作っていないフォルダーの中は、起動しても、画面で操作しても、変えない。
+func TestForeignFilesAreLeftAlone(t *testing.T) {
+	ctx := context.Background()
+	files := map[string]string{"output.jsonl": "{\"mine\":1}\ntext\n", "pending.jsonl": `{"url":"https://e.test/mine","title":"mine"}` + "\n", "state.json": `{"last":{"fetched":3}}`, "crawl.yaml": "a: 1\n", "web.db": "db"}
+	for name := range files {
+		for _, all := range []bool{false, true} { // 1つだけあるときと、全部あるとき
+			dir := t.TempDir()
+			for k, v := range files {
+				if all || k == name {
+					if e := os.WriteFile(filepath.Join(dir, k), []byte(v), 0o600); e != nil {
+						t.Fatal(e)
+					}
+				}
+			}
+			f := open(t, dir, "auto")
+			f.set.AutoIngest = true
+			if e := f.Start(ctx, false); !errors.Is(e, ErrForeign) {
+				t.Error("ほかの用途の場所で始めた", name, e)
+			}
+			f.Wait()
+			f.Reschedule()
+			if p, e := f.Pending(); e != nil || len(p) != 0 {
+				t.Error("ほかのファイルを確認待ちとして見せた", p, e)
+			}
+			if _, _, e := f.Resolve(ctx, nil, nil); e == nil {
+				t.Error("ほかの用途の場所に書いた")
+			}
+			entries, _ := os.ReadDir(dir)
+			if want := map[bool]int{false: 1, true: len(files)}[all]; len(entries) != want {
+				t.Error("ファイルが増減した", entries)
+			}
+			for _, x := range entries {
+				if raw, _ := os.ReadFile(filepath.Join(dir, x.Name())); string(raw) != files[x.Name()] {
+					t.Error("中身が変わった", x.Name(), string(raw))
+				}
+			}
+		}
+	}
+	// 使っていなければ、起動しただけでは何も作らない。
+	dir := filepath.Join(t.TempDir(), "crawler")
+	f := open(t, dir, "ok")
+	if _, e := os.Stat(dir); !os.IsNotExist(e) {
+		t.Error("起動しただけで作った", e)
+	}
+	if e := f.Start(ctx, false); e != nil {
+		t.Fatal(e)
+	}
+	f.Wait()
+	if p, _ := open(t, dir, "ok").Pending(); len(p) != 1 {
+		t.Error("自分の場所を使えない", p)
+	}
 }
 
 // 前の巡回の分を確認して入れても、後の巡回の結果は変わらない。

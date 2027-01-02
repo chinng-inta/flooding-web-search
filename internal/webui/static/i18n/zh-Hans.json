@@ -253,6 +253,7 @@
   "error.crawl_running": "爬虫已在运行。",
   "error.crawl_not_set": "请先保存爬虫设置。",
   "error.crawl_pending_full": "待确认的网页太多，请先确认。",
+  "error.crawl_foreign": "与此节点密钥同一位置的“crawler”文件夹中，有并非由 fwsd 创建的文件。未做任何更改。请检查后移动或重命名该文件夹。",
   "error.crawl_no_key": "请先保存分类服务的 API 密钥。",
   "error.crawl_changed": "列表已更改，未添加任何内容。请查看更新后的列表。",
   "error.crawl_public": "您的索引已开始共享，添加的页面会出现在任何人的搜索中，因此未添加任何内容。请查看列表后重新选择。",

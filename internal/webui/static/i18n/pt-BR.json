@@ -253,6 +253,7 @@
   "error.crawl_running": "O rastreador já está rodando.",
   "error.crawl_not_set": "Salve primeiro as configurações do rastreador.",
   "error.crawl_pending_full": "Há páginas demais aguardando. Revise-as primeiro.",
+  "error.crawl_foreign": "A pasta “crawler”, ao lado da chave deste par, contém arquivos que o fwsd não criou. Nada foi alterado. Verifique-os e depois mova ou renomeie a pasta.",
   "error.crawl_no_key": "Salve primeiro uma chave de API para o serviço de classificação.",
   "error.crawl_changed": "A lista mudou. Nada foi adicionado. Confira a lista atualizada.",
   "error.crawl_public": "Seu índice agora está compartilhado, então as páginas adicionadas apareceriam na pesquisa de qualquer pessoa. Nada foi adicionado. Confira a lista e escolha de novo.",

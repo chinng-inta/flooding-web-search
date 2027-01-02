@@ -253,6 +253,7 @@
   "error.crawl_running": "Der Crawler läuft bereits.",
   "error.crawl_not_set": "Speichern Sie zuerst die Crawler-Einstellungen.",
   "error.crawl_pending_full": "Zu viele Seiten warten. Prüfen Sie diese zuerst.",
+  "error.crawl_foreign": "Der Ordner „crawler“ neben dem Schlüssel dieses Peers enthält Dateien, die fwsd nicht erstellt hat. Es wurde nichts geändert. Prüfen Sie diese und verschieben Sie den Ordner oder benennen Sie ihn um.",
   "error.crawl_no_key": "Speichern Sie zuerst einen API-Schlüssel für den Klassifizierungsdienst.",
   "error.crawl_changed": "Die Liste hat sich geändert. Es wurde nichts hinzugefügt. Prüfen Sie die aktualisierte Liste.",
   "error.crawl_public": "Ihr Index wird jetzt geteilt. Hinzugefügte Seiten würden in der Suche aller erscheinen. Es wurde nichts hinzugefügt. Prüfen Sie die Liste und wählen Sie erneut.",

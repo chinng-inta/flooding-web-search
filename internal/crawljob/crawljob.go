@@ -38,6 +38,7 @@ import (
 var (
 	ErrRunning     = errors.New("巡回は、すでに動いています")
 	ErrNotSet      = errors.New("巡回の設定がありません")
+	ErrForeign     = errors.New("巡回の作業場所に、fwsdが作っていないファイルがあります。中を確かめ、フォルダーを別の場所に移すか、名前を変えてください")
 	ErrPendingFull = errors.New("確認待ちのページが多すぎます。先に確認してください")
 	ErrNoKey       = errors.New("分類サービスのAPIキーがありません")
 	ErrChanged     = errors.New("確認待ちの一覧が変わりました。もう一度確認してください")
@@ -117,6 +118,13 @@ func (r *Runner) Open() error {
 	}
 	// 記録がないときや壊れているときも、集めた分は確認待ちに移す。
 	// 移せなくても検索は止めない。次の巡回を始める前に、もう一度移す。
+	// ほかの用途のフォルダーなら、読みも書きもしない。更新しただけで、前からあるファイルを消さないため。
+	if mine, e := r.owned(); !mine {
+		if e != nil {
+			slog.Warn("画面の巡回は使えない", "error", e, "path", r.Dir, "peer_id", "", "query_id", "", "hops_remaining", 0)
+		}
+		return nil
+	}
 	kept, excluded, lost := r.reclaim()
 	if lost != nil {
 		slog.Warn("前の巡回で集めた分を確認待ちに移せない", "error", lost, "peer_id", "", "query_id", "", "hops_remaining", 0)
@@ -147,13 +155,68 @@ func (r *Runner) Open() error {
 
 func (r *Runner) file(name string) string { return filepath.Join(r.Dir, name) }
 
+// ownerFileは、作業場所をfwsdが作った印。これがない場所のファイルは、読まず、変えず、消さない。
+const ownerFile = ".fwsd-crawler"
+
+// ownedは、作業場所に印があるかを返す。印がないのに、ほかのファイルがあればErrForeignも返す。
+func (r *Runner) owned() (bool, error) {
+	entries, e := os.ReadDir(r.Dir)
+	if errors.Is(e, fs.ErrNotExist) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	if slices.ContainsFunc(entries, func(f fs.DirEntry) bool { return f.Name() == ownerFile }) {
+		return true, nil
+	}
+	if len(entries) > 0 {
+		return false, ErrForeign
+	}
+	return false, nil
+}
+
+// claimは、作業場所に書く前に呼ぶ。空の場所にだけ印を付ける。
+func (r *Runner) claim() error {
+	if mine, e := r.owned(); mine || e != nil {
+		return e
+	}
+	if e := os.MkdirAll(r.Dir, 0o700); e != nil {
+		return e
+	}
+	f, e := os.OpenFile(r.file(ownerFile), os.O_CREATE|os.O_WRONLY, 0o600)
+	if e != nil {
+		return e
+	}
+	return f.Close()
+}
+
+// writeは作業場所のファイルを置き換える。
+func (r *Runner) write(name string, raw []byte) error {
+	if e := r.claim(); e != nil {
+		return e
+	}
+	return atomicfile.Write(r.file(name), raw)
+}
+
+// recordsは作業場所のページの一覧を読む。自分の場所でなければ、何もないものとして扱う。
+func (r *Runner) records(name string) ([]record.Record, error) {
+	if mine, e := r.owned(); !mine {
+		if errors.Is(e, ErrForeign) {
+			e = nil
+		}
+		return nil, e
+	}
+	return readRecords(r.file(name))
+}
+
 // persistはr.muを持つか、まだ共有していないときに呼ぶ。
 func (r *Runner) persist() error {
 	raw, e := json.Marshal(r.state)
 	if e != nil {
 		return e
 	}
-	return atomicfile.Write(r.file("state.json"), raw)
+	return r.write("state.json", raw)
 }
 
 // Statusは今の状態を返す。currentは動いていなければnil。
@@ -283,6 +346,9 @@ func (r *Runner) Start(ctx context.Context, scheduled bool) error {
 	if busy {
 		return ErrRunning
 	}
+	if e := r.claim(); e != nil {
+		return e
+	}
 	// 前の巡回の書き出しが残っていれば、確認待ちに移す。残したまま始めると、上書きで消えるか、今回の分に混ざって確認なしで入る。
 	if _, _, e := r.reclaim(); e != nil {
 		return fmt.Errorf("前の巡回で集めた分を確認待ちに移せないため、始めません: %w", e)
@@ -307,7 +373,7 @@ func (r *Runner) Start(ctx context.Context, scheduled bool) error {
 	if e != nil {
 		return e
 	}
-	if e = atomicfile.Write(r.file("crawl.yaml"), raw); e != nil {
+	if e = r.write("crawl.yaml", raw); e != nil {
 		return e
 	}
 	runCtx, cancel := context.WithCancel(ctx)
@@ -514,7 +580,7 @@ func (r *Runner) reclaim() (kept, excluded int, err error) {
 
 // absorbは、巡回の書き出しを読み、除外リストに載るものを外す。途中で切れた最後の行は捨てる。
 func (r *Runner) absorb() ([]record.Record, int, error) {
-	recs, e := readRecords(r.file("output.jsonl"))
+	recs, e := r.records("output.jsonl")
 	if e != nil || len(recs) == 0 {
 		return nil, 0, e
 	}
@@ -580,7 +646,7 @@ func (r *Runner) addPending(recs []record.Record) error {
 // mergeはr.filesを持つときに呼ぶ。同じページを除いた、前からの確認待ちを返す。
 func (r *Runner) merge(recs []record.Record) (rest []record.Record, e error) {
 	if len(recs) > 0 {
-		if rest, e = readRecords(r.file("pending.jsonl")); e != nil {
+		if rest, e = r.records("pending.jsonl"); e != nil {
 			return nil, e
 		}
 		rest = without(rest, recs)
@@ -627,14 +693,14 @@ func (r *Runner) writePending(recs []record.Record) error {
 			return e
 		}
 	}
-	return atomicfile.Write(r.file("pending.jsonl"), b.Bytes())
+	return r.write("pending.jsonl", b.Bytes())
 }
 
 // Pendingは確認待ちのページを返す。
 func (r *Runner) Pending() ([]record.Record, error) {
 	r.files.Lock()
 	defer r.files.Unlock()
-	return readRecords(r.file("pending.jsonl"))
+	return r.records("pending.jsonl")
 }
 
 // Resolveは、確認したページを索引に入れるか捨て、確認待ちから外す。approveとdiscardはVersionで指す。
@@ -643,7 +709,7 @@ func (r *Runner) Pending() ([]record.Record, error) {
 func (r *Runner) Resolve(ctx context.Context, approve, discard []string) (added, excluded int, err error) {
 	r.files.Lock()
 	defer r.files.Unlock()
-	pending, e := readRecords(r.file("pending.jsonl"))
+	pending, e := r.records("pending.jsonl")
 	if e != nil {
 		return 0, 0, e
 	}

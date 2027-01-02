@@ -253,6 +253,7 @@
   "error.crawl_running": "Le robot fonctionne déjà.",
   "error.crawl_not_set": "Enregistrez d’abord les réglages du robot.",
   "error.crawl_pending_full": "Trop de pages sont en attente. Vérifiez-les d’abord.",
+  "error.crawl_foreign": "Le dossier « crawler », à côté de la clé de ce pair, contient des fichiers que fwsd n’a pas créés. Rien n’a été modifié. Vérifiez-les, puis déplacez ou renommez le dossier.",
   "error.crawl_no_key": "Enregistrez d’abord une clé d’API pour le service de classification.",
   "error.crawl_changed": "La liste a changé. Rien n’a été ajouté. Vérifiez la liste mise à jour.",
   "error.crawl_public": "Votre index est maintenant partagé : les pages ajoutées apparaîtraient dans les recherches de tous. Rien n’a été ajouté. Vérifiez la liste et choisissez à nouveau.",

@@ -64,7 +64,7 @@ func crawlError(w http.ResponseWriter, e error) {
 		status int
 		code   string
 	}{
-		{crawljob.ErrRunning, 409, "crawl_running"}, {crawljob.ErrNotSet, 409, "crawl_not_set"}, {crawljob.ErrPendingFull, 409, "crawl_pending_full"},
+		{crawljob.ErrRunning, 409, "crawl_running"}, {crawljob.ErrNotSet, 409, "crawl_not_set"}, {crawljob.ErrPendingFull, 409, "crawl_pending_full"}, {crawljob.ErrForeign, 409, "crawl_foreign"},
 		{crawljob.ErrNoKey, 409, "crawl_no_key"}, {crawljob.ErrChanged, 409, "crawl_changed"}, {crawljob.ErrProvider, 400, "crawl_provider"}, {crawljob.ErrKey, 400, "key_invalid"},
 	} {
 		if errors.Is(e, known.e) {

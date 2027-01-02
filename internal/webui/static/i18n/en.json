@@ -253,6 +253,7 @@
   "error.crawl_running": "The crawler is already running.",
   "error.crawl_not_set": "Save the crawler settings first.",
   "error.crawl_pending_full": "Too many pages are waiting. Review them first.",
+  "error.crawl_foreign": "The “crawler” folder, next to this peer’s key, holds files that fwsd did not create. Nothing was changed. Check them, then move or rename the folder.",
   "error.crawl_no_key": "Save an API key for the classification service first.",
   "error.crawl_changed": "The list has changed. Nothing was added. Check the updated list.",
   "error.crawl_public": "Your index is now shared, so added pages would appear in anyone’s search. Nothing was added. Check the list and choose again.",

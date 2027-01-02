@@ -268,6 +268,9 @@ func TestSharingNeedsWhatWasShown(t *testing.T) {
 	if e := os.MkdirAll(crawler, 0o700); e != nil {
 		t.Fatal(e)
 	}
+	if e := os.WriteFile(filepath.Join(crawler, ".fwsd-crawler"), nil, 0o600); e != nil { // 前の起動で作った場所として扱わせる
+		t.Fatal(e)
+	}
 	if e := os.WriteFile(filepath.Join(crawler, "pending.jsonl"), []byte(seedLine+"\n"), 0o600); e != nil {
 		t.Fatal(e)
 	}
@@ -314,6 +317,9 @@ func TestScreenKeepsKeysAndHoldsPages(t *testing.T) {
 	dir, listen := t.TempDir(), freeAddress(t)
 	crawler := filepath.Join(dir, "crawler")
 	if e := os.MkdirAll(crawler, 0o700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(crawler, ".fwsd-crawler"), nil, 0o600); e != nil { // 前の起動で作った場所として扱わせる
 		t.Fatal(e)
 	}
 	if e := os.WriteFile(filepath.Join(crawler, "pending.jsonl"), []byte(seedLine+"\n"+strings.ReplaceAll(seedLine, "post/0", "post/1")+"\n"), 0o600); e != nil {
