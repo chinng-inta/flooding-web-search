@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,19 +109,86 @@ func TestResultsWaitForApproval(t *testing.T) {
 	if e != nil || len(p) != 1 {
 		t.Fatal(p, e)
 	}
-	if _, _, e := f.Resolve(ctx, []string{"https://e.test/1", "https://e.test/9"}, nil); !errors.Is(e, ErrChanged) || len(f.got) != 0 {
+	seen := []string{Version(p[0])}
+	if _, _, e := f.Resolve(ctx, append(seen, "https://e.test/9"), nil); !errors.Is(e, ErrChanged) || len(f.got) != 0 {
 		t.Fatal("見ていない一覧を入れた", e)
 	}
 	f.broken = true
-	if _, _, e := f.Resolve(ctx, []string{"https://e.test/1"}, nil); e == nil {
+	if _, _, e := f.Resolve(ctx, seen, nil); e == nil {
 		t.Fatal("失敗を隠した")
 	}
 	f.broken = false
-	if n, _, e := f.Resolve(ctx, []string{"https://e.test/1"}, nil); n != 1 || e != nil || len(f.got) != 1 {
+	if n, _, e := f.Resolve(ctx, seen, nil); n != 1 || e != nil || len(f.got) != 1 {
 		t.Fatal(n, e)
 	}
 	if p, _ := f.Pending(); len(p) != 0 {
 		t.Fatal(p)
+	}
+}
+
+// 確認している間に同じURLの内容が変わったら、見ていない内容を索引に入れない。
+func TestChangedPageNeedsAnotherLook(t *testing.T) {
+	f := open(t, t.TempDir(), "ok")
+	ctx := context.Background()
+	page := record.Record{URL: "https://e.test/1", Title: "A", FetchedAt: time.Now().UTC()}
+	put := func() []string {
+		t.Helper()
+		if e := f.addPending([]record.Record{page}); e != nil {
+			t.Fatal(e)
+		}
+		p, e := f.Pending()
+		if e != nil || len(p) != 1 {
+			t.Fatal(p, e)
+		}
+		return []string{Version(p[0])}
+	}
+	seen := put()
+	page.FetchedAt = page.FetchedAt.Add(time.Hour)
+	if again := put(); again[0] != seen[0] {
+		t.Fatal("取得の時刻だけで、変わったと扱った")
+	}
+	page.Description = "B"
+	latest := put()
+	for _, call := range []func() (int, int, error){
+		func() (int, int, error) { return f.Resolve(ctx, seen, nil) },
+		func() (int, int, error) { return f.Resolve(ctx, nil, seen) },
+	} {
+		if _, _, e := call(); !errors.Is(e, ErrChanged) || len(f.got) != 0 {
+			t.Fatal("見ていない内容を扱った", e, f.got)
+		}
+	}
+	if n, _, e := f.Resolve(ctx, latest, nil); n != 1 || e != nil || f.got[0].Description != "B" {
+		t.Fatal(n, e, f.got)
+	}
+}
+
+// 巡回の開始、確認、状態の表示が重なっても、止まったり壊れたりしない（-raceで読み書きの競合も見る）。
+func TestStartResolveAndStatusOverlap(t *testing.T) {
+	f := open(t, t.TempDir(), "ok")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, work := range []func(){
+		func() { _ = f.Start(context.Background(), false) },
+		func() { _, _, _ = f.Resolve(context.Background(), nil, nil) },
+		func() {
+			current, last, _ := f.Status()
+			_, _ = json.Marshal([]*Run{current, last})
+		},
+		f.Reschedule,
+	} {
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				work()
+			}
+		})
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); wg.Wait(); f.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("開始と確認が、互いに待ち続けている")
 	}
 }
 

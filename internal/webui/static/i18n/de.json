@@ -252,7 +252,7 @@
   "error.crawl_not_set": "Speichern Sie zuerst die Crawler-Einstellungen.",
   "error.crawl_pending_full": "Zu viele Seiten warten. Prüfen Sie diese zuerst.",
   "error.crawl_no_key": "Speichern Sie zuerst einen API-Schlüssel für den Klassifizierungsdienst.",
-  "error.crawl_changed": "Die Liste hat sich geändert. Öffnen Sie sie erneut.",
+  "error.crawl_changed": "Die Liste hat sich geändert. Es wurde nichts hinzugefügt. Prüfen Sie die aktualisierte Liste.",
   "error.crawl_failed": "Der Crawler konnte nicht verwendet werden.",
   "error.key_invalid": "Der API-Schlüssel enthält unzulässige Zeichen.",
   "error.key_failed": "Der Klassifizierungsdienst konnte nicht verwendet werden. Prüfen Sie Schlüssel, Modell und Ihr Konto.",

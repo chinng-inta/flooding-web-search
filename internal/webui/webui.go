@@ -46,6 +46,9 @@ type Server struct {
 	sessions *sessions
 }
 
+// backgroundHeaderは、開いたままの画面が、数秒ごとの更新に付ける。
+const backgroundHeader = "X-FWS-Background"
+
 // Issueは、画面を1回だけ開ける符号を作る。
 func (s *Server) Issue() string { return s.sessions.issue() }
 
@@ -79,7 +82,8 @@ func (s *Server) Handler() http.Handler {
 	s.routes(api)
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || !s.sessions.valid(key) {
+		// 画面が自分で行う更新は、利用者の操作とみなさない。
+		if !ok || !s.sessions.valid(key, r.Header.Get(backgroundHeader) == "") {
 			fail(w, http.StatusUnauthorized, "session_expired", nil)
 			return
 		}

@@ -216,7 +216,10 @@ func showLink(link string, noBrowser bool) {
 // openBrowserは、OSの既定のブラウザーで開く。表示する先は、自分のPCの画面に限る。
 func openBrowser(link string) error {
 	u, e := url.Parse(link)
-	if e != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" {
+	if e != nil {
+		return e
+	}
+	if ip := net.ParseIP(u.Hostname()); u.Scheme != "http" || ip == nil || !ip.IsLoopback() {
 		return errors.New("画面のリンクではありません")
 	}
 	var cmd *exec.Cmd

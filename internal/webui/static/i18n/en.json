@@ -252,7 +252,7 @@
   "error.crawl_not_set": "Save the crawler settings first.",
   "error.crawl_pending_full": "Too many pages are waiting. Review them first.",
   "error.crawl_no_key": "Save an API key for the classification service first.",
-  "error.crawl_changed": "The list has changed. Open it again.",
+  "error.crawl_changed": "The list has changed. Nothing was added. Check the updated list.",
   "error.crawl_failed": "The crawler could not be used.",
   "error.key_invalid": "The API key contains characters that cannot be used.",
   "error.key_failed": "The classification service could not be used. Check the key, model and your account.",

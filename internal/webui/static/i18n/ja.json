@@ -252,7 +252,7 @@
   "error.crawl_not_set": "先にクローラーの設定を保存してください。",
   "error.crawl_pending_full": "確認待ちのページが多すぎます。先に確認してください。",
   "error.crawl_no_key": "先に分類サービスのAPIキーを登録してください。",
-  "error.crawl_changed": "一覧が変わりました。開き直してください。",
+  "error.crawl_changed": "一覧の内容が変わったため、何も加えていません。新しい一覧を確認してください。",
   "error.crawl_failed": "クローラーを使えませんでした。",
   "error.key_invalid": "APIキーに使えない文字があります。",
   "error.key_failed": "分類サービスを使えませんでした。キー、モデル、契約の状態を確かめてください。",

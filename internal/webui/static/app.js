@@ -323,7 +323,14 @@ function crawlerPanel(locked) {
     const boxes = r.items.map((x) => h('input', { type: 'checkbox', checked: true, 'aria-label': x.title }));
     const keys = (on) => r.items.filter((_, i) => boxes[i].checked === on).map((x) => x.key);
     const decide = (b, approve, discard) => busy(b, line, async () => {
-      const out = await api('POST', '/api/crawler/pending', { approve, discard });
+      let out;
+      try {
+        out = await api('POST', '/api/crawler/pending', { approve, discard });
+      } catch (e) {
+        // 見ている間に内容が変わった。今の一覧を見せて、もう一度選んでもらう。
+        if (e instanceof ApiError && e.code === 'crawl_changed') { await drawPending(); drawReport(); }
+        throw e;
+      }
       await drawPending(); drawReport();
       return t('pending.done', { n: number(out.added), x: number(out.excluded) });
     });
@@ -333,6 +340,7 @@ function crawlerPanel(locked) {
     fill(pending, h('h3', {}, t('pending.title', { n: number(r.items.length), total: number(r.total) })),
       h('p', { class: 'quiet' }, t(ui.state.serve ? 'pending.public' : 'pending.private')),
       h('ul', { class: 'list' }, ...r.items.map((x, i) => h('li', { class: 'peer hit' }, boxes[i], h('div', {}, link(x.url, x.title), h('div', { class: 'addr' }, x.url),
+        x.description ? h('div', {}, x.description) : null,
         x.categories ? h('div', { class: 'quiet' }, x.categories.join(', ')) : null)))),
       h('div', { class: 'row' }, yes, no, hide));
   }
@@ -414,7 +422,10 @@ function crawlerPanel(locked) {
     save.disabled = locked;
     run = button(t('crawl.run'), '', () => act(run, '/api/crawler/run', 'crawl.started'));
     const file = h('textarea', { spellcheck: 'false' });
-    const load = button(t('import.button'), '', () => busy(load, line, async () => { const v = await api('POST', '/api/crawler/import', { yaml: file.value }); now.settings = { ...now.settings, ...v }; drawForm(); return t('import.done'); }));
+    const load = button(t('import.button'), '', () => busy(load, line, async () => { const v = await api('POST', '/api/crawler/import', { yaml: file.value }); 
+      // 省かれた項目に前の値を残さない。残すと、書かれていない分類サービスへ送り続けることになる。
+      const { auto_ingest, scheduled, daily_at, time_zone } = now.settings;
+      now.settings = { ...v, auto_ingest, scheduled, daily_at, time_zone }; drawForm(); return t('import.done'); }));
     fill(form, h('h3', {}, t('crawl.settings')),
       field(t('crawl.mode'), mode, t('crawl.modeHint')), field(t('crawl.seeds'), seeds, t('crawl.seedsHint')), web,
       h('div', { class: 'pair' }, field(t('crawl.limit'), limit), field(t('crawl.handling'), handling)),
@@ -430,7 +441,7 @@ function crawlerPanel(locked) {
   ui.refresh = async () => {
     if (!now) return;
     const was = now.running;
-    const fresh = await api('GET', '/api/crawler');
+    const fresh = await api('GET', '/api/crawler', undefined, true);
     now = { ...fresh, settings: now.settings, providers: now.providers };
     if (!showing || was && !now.running) drawReport();
   };
@@ -473,7 +484,7 @@ async function start() {
   render();
   poll = setInterval(async () => {
     if (document.hidden) return;
-    try { ui.state = await api('GET', '/api/state'); if (ui.refresh) await ui.refresh(); } catch (e) { if (e instanceof ApiError && e.code === 'session_expired') closed(e.code); }
+    try { ui.state = await api('GET', '/api/state', undefined, true); if (ui.refresh) await ui.refresh(); } catch (e) { if (e instanceof ApiError && e.code === 'session_expired') closed(e.code); }
   }, 3000);
 }
 start();

@@ -134,7 +134,7 @@ func (s *Server) crawlerRoutes(mux *http.ServeMux, edit func(string, http.Handle
 		}
 		items := []item{}
 		for _, v := range pending[:min(len(pending), pageSize)] {
-			x := item{Key: crawljob.Key(v), URL: v.URL, Title: v.Title, Description: v.Description, Lang: v.Lang}
+			x := item{Key: crawljob.Version(v), URL: v.URL, Title: v.Title, Description: v.Description, Lang: v.Lang}
 			for _, c := range v.Categories {
 				x.Categories = append(x.Categories, c.Path)
 			}

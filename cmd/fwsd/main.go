@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -188,7 +187,7 @@ func run(stop context.Context, path string) error {
 			slog.Warn("画面を、このPCの外からも届きうるアドレスで待ち受ける。コンテナでは、ポートの公開先を127.0.0.1に限ること", "listen", address.String(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
 		}
 		slog.Info("画面の待ち受けを開始。fws uiで開く", "listen", address.String(), "peer_id", id.PeerID(), "query_id", "", "hops_remaining", 0)
-		options.UILink = func() string { return screen.Link(strconv.Itoa(address.Port)) }
+		options.UILink = func() string { return screen.Link(address) }
 		go func() {
 			defer close(uiDone)
 			if e := webui.Serve(apiCtx, l, h); e != nil {

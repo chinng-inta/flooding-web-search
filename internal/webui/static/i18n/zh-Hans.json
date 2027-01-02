@@ -252,7 +252,7 @@
   "error.crawl_not_set": "请先保存爬虫设置。",
   "error.crawl_pending_full": "待确认的网页太多，请先确认。",
   "error.crawl_no_key": "请先保存分类服务的 API 密钥。",
-  "error.crawl_changed": "列表已更改，请重新打开。",
+  "error.crawl_changed": "列表已更改，未添加任何内容。请查看更新后的列表。",
   "error.crawl_failed": "无法使用爬虫。",
   "error.key_invalid": "API 密钥包含无法使用的字符。",
   "error.key_failed": "无法使用分类服务。请检查密钥、模型和您的账户。",

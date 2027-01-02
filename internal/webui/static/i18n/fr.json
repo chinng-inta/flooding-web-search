@@ -252,7 +252,7 @@
   "error.crawl_not_set": "Enregistrez d’abord les réglages du robot.",
   "error.crawl_pending_full": "Trop de pages sont en attente. Vérifiez-les d’abord.",
   "error.crawl_no_key": "Enregistrez d’abord une clé d’API pour le service de classification.",
-  "error.crawl_changed": "La liste a changé. Rouvrez-la.",
+  "error.crawl_changed": "La liste a changé. Rien n’a été ajouté. Vérifiez la liste mise à jour.",
   "error.crawl_failed": "Impossible d’utiliser le robot.",
   "error.key_invalid": "La clé d’API contient des caractères inutilisables.",
   "error.key_failed": "Impossible d’utiliser le service de classification. Vérifiez la clé, le modèle et votre compte.",

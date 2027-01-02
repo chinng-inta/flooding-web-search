@@ -6,12 +6,15 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,6 +85,7 @@ type Runner struct {
 	Ingest   Ingest
 	Filter   Filter
 
+	// muとfilesは、同時に持たない。どちらかを持つ間に、もう一方を待つと、互いに待ち続けることがある。
 	mu      sync.Mutex // 以下を守る
 	state   saved
 	running *running
@@ -153,10 +157,12 @@ func (r *Runner) Status() (current, last *Run, next time.Time) {
 	defer r.mu.Unlock()
 	if r.running != nil {
 		c := r.running.run
+		c.Skipped = maps.Clone(c.Skipped)
 		current = &c
 	}
 	if r.state.Last != nil && r.state.Last.Result != "" {
 		l := *r.state.Last
+		l.Skipped = maps.Clone(l.Skipped)
 		last = &l
 	}
 	if s.Scheduled {
@@ -252,11 +258,9 @@ func (r *Runner) Start(ctx context.Context, scheduled bool) error {
 		return e
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if e := ctx.Err(); e != nil {
-		return e // 停止処理が始まってからは動かさない
-	}
-	if r.running != nil {
+	busy := r.running != nil
+	r.mu.Unlock()
+	if busy {
 		return ErrRunning
 	}
 	if !s.AutoIngest {
@@ -267,6 +271,14 @@ func (r *Runner) Start(ctx context.Context, scheduled bool) error {
 		if len(pending) >= config.MaxPendingRecords {
 			return ErrPendingFull
 		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := ctx.Err(); e != nil {
+		return e // 停止処理が始まってからは動かさない
+	}
+	if r.running != nil {
+		return ErrRunning
 	}
 	raw, e := yaml.Marshal(c)
 	if e != nil {
@@ -379,6 +391,7 @@ func environment(provider string) []string {
 }
 
 func (r *Runner) execute(ctx context.Context, s settings.Crawler, run Run) (Run, error) {
+	run.Skipped = map[string]int{} // 途中の状態を見せているrunと、集計先を分ける
 	cmd := exec.Command(r.Bin, "crawl", "-config", r.file("crawl.yaml"), "-out", r.file("output.jsonl"), "-until-stdin-closes")
 	cmd.Env, cmd.Dir = environment(s.Provider), r.Dir
 	stdin, e := cmd.StdinPipe()
@@ -558,8 +571,25 @@ func (r *Runner) Pending() ([]record.Record, error) {
 	return readRecords(r.file("pending.jsonl"))
 }
 
-// Resolveは、確認したページを索引に入れるか捨て、確認待ちから外す。見ていないページが増えていても、それは残す。
+// Resolveは、確認したページを索引に入れるか捨て、確認待ちから外す。approveとdiscardはVersionで指す。
+// 見ていないページが増えていても、それは残す。確認した後に内容が変わっていれば、何もせずErrChangedを返す。
 func (r *Runner) Resolve(ctx context.Context, approve, discard []string) (added, excluded int, err error) {
+	if added, excluded, err = r.resolve(ctx, approve, discard); err != nil {
+		return added, excluded, err
+	}
+	// 前回の結果の「索引に入れた件数」に、確認して入れた分を足す。
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.state.Last != nil && r.running == nil {
+		r.state.Last.Ingested += added
+		if e := r.persist(); e != nil {
+			slog.Warn("巡回の記録の保存に失敗", "error", e, "peer_id", "", "query_id", "", "hops_remaining", 0)
+		}
+	}
+	return added, excluded, nil
+}
+
+func (r *Runner) resolve(ctx context.Context, approve, discard []string) (added, excluded int, err error) {
 	r.files.Lock()
 	defer r.files.Unlock()
 	pending, e := readRecords(r.file("pending.jsonl"))
@@ -575,13 +605,14 @@ func (r *Runner) Resolve(ctx context.Context, approve, discard []string) (added,
 	}
 	var accepted, rest []record.Record
 	for _, v := range pending {
-		switch action[key(v)] {
+		id := Version(v)
+		switch action[id] {
 		case 2:
 			accepted = append(accepted, v)
 		case 0:
 			rest = append(rest, v)
 		}
-		delete(action, key(v))
+		delete(action, id)
 	}
 	if len(action) > 0 {
 		return 0, 0, ErrChanged
@@ -591,20 +622,13 @@ func (r *Runner) Resolve(ctx context.Context, approve, discard []string) (added,
 			return 0, 0, e
 		}
 	}
-	if e = r.writePending(rest); e != nil {
-		return added, excluded, e
-	}
-	// 前回の結果の「索引に入れた件数」に、確認して入れた分を足す。
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.state.Last != nil && r.running == nil {
-		r.state.Last.Ingested += added
-		if e := r.persist(); e != nil {
-			slog.Warn("巡回の記録の保存に失敗", "error", e, "peer_id", "", "query_id", "", "hops_remaining", 0)
-		}
-	}
-	return added, excluded, nil
+	return added, excluded, r.writePending(rest)
 }
 
-// Keyは確認待ちの1件を指す名前。
-func Key(v record.Record) string { return key(v) }
+// Versionは、確認待ちの1件を、見せた内容ごと指す名前。取得した時刻だけの違いは、同じ内容とみなす。
+func Version(v record.Record) string {
+	v.FetchedAt = time.Time{}
+	raw, _ := json.Marshal(v) // 読み込んだレコードは必ず書き出せる
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}

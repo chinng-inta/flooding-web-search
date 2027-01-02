@@ -252,7 +252,7 @@
   "error.crawl_not_set": "Salve primeiro as configurações do rastreador.",
   "error.crawl_pending_full": "Há páginas demais aguardando. Revise-as primeiro.",
   "error.crawl_no_key": "Salve primeiro uma chave de API para o serviço de classificação.",
-  "error.crawl_changed": "A lista mudou. Abra-a novamente.",
+  "error.crawl_changed": "A lista mudou. Nada foi adicionado. Confira a lista atualizada.",
   "error.crawl_failed": "Não foi possível usar o rastreador.",
   "error.key_invalid": "A chave de API contém caracteres que não podem ser usados.",
   "error.key_failed": "Não foi possível usar o serviço de classificação. Verifique a chave, o modelo e a sua conta.",

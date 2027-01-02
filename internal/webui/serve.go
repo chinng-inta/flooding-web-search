@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strconv"
 
 	"github.com/chinng-inta/flooding-web-search/internal/config"
 )
@@ -33,4 +34,11 @@ func Serve(ctx context.Context, l net.Listener, h http.Handler) error {
 }
 
 // Linkは、画面を開くリンクを作る。符号は、サーバーの記録に残らない#の後ろに付ける。
-func (s *Server) Link(port string) string { return "http://127.0.0.1:" + port + "/#" + s.Issue() }
+// 待ち受けがこのPCのアドレスならそれを使い、コンテナの中のように広く待ち受けていれば127.0.0.1を使う。
+func (s *Server) Link(listen *net.TCPAddr) string {
+	host := "127.0.0.1"
+	if listen.IP.IsLoopback() {
+		host = listen.IP.String()
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(listen.Port)) + "/#" + s.Issue()
+}

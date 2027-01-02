@@ -6,9 +6,11 @@ export class ApiError extends Error {
 }
 export const hasSession = () => !!sessionStorage.getItem(slot);
 
-export async function api(method, path, body) {
+// backgroundは、利用者の操作ではなく、画面が数秒ごとに行う更新。使っていない画面の期限を延ばさない。
+export async function api(method, path, body, background = false) {
   const headers = { Authorization: `Bearer ${sessionStorage.getItem(slot) || ''}` };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (background) headers['X-FWS-Background'] = '1';
   const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', credentials: 'omit', redirect: 'error' });
   const out = await res.json().catch(() => null);
   if (!res.ok) {

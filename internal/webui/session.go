@@ -73,8 +73,8 @@ func (s *sessions) open(code string) (string, bool) {
 	return key, true
 }
 
-// validは鍵を確かめ、使うたびに期限を延ばす。
-func (s *sessions) valid(key string) bool {
+// validは鍵を確かめる。activeなら、使ったとみなして期限を延ばす。
+func (s *sessions) valid(key string, active bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h := sha256.Sum256([]byte(key))
@@ -82,7 +82,9 @@ func (s *sessions) valid(key string) bool {
 	if !ok || !s.now().Before(until) {
 		return false
 	}
-	s.keys[h] = s.now().Add(config.UISessionTimeout)
+	if active {
+		s.keys[h] = s.now().Add(config.UISessionTimeout)
+	}
 	return true
 }
 
