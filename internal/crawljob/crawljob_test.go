@@ -272,6 +272,37 @@ func TestLeftoverIsReclaimedBeforeNextRun(t *testing.T) {
 	}
 }
 
+// 自動で入れる設定でも、途中で止めた分と、fwsdが止まった分は、確認を待つ。
+func TestStoppedRunWaitsForReview(t *testing.T) {
+	for _, shutdown := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		f := open(t, t.TempDir(), "hang")
+		f.set.AutoIngest = true
+		if e := f.Start(ctx, false); e != nil {
+			t.Fatal(e)
+		}
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if recs, _ := readRecords(f.file("output.jsonl")); len(recs) == 2 {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatal("集まらない")
+			}
+		}
+		if shutdown {
+			cancel()
+		} else {
+			f.Stop()
+		}
+		f.Wait()
+		_, last, _ := f.Status()
+		if p, _ := f.Pending(); len(p) != 1 || len(f.got) != 0 || last.Result != ResultStopped || last.Ingested != 0 {
+			t.Fatal("止めた分を確認なしで入れた", shutdown, p, f.got, last)
+		}
+	}
+}
+
 // 前の巡回の分を確認して入れても、後の巡回の結果は変わらない。
 func TestApprovalIsNotCountedInLatestRun(t *testing.T) {
 	ctx := context.Background()

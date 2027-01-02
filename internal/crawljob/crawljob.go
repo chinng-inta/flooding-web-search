@@ -100,7 +100,7 @@ type Runner struct {
 type running struct {
 	run     Run
 	stop    context.CancelFunc
-	stopped bool
+	stopped atomic.Bool
 	done    chan struct{}
 }
 
@@ -324,13 +324,14 @@ func (r *Runner) Start(ctx context.Context, scheduled bool) error {
 		defer close(job.done)
 		defer cancel()
 		run, crawlErr := r.execute(runCtx, s, job.run)
-		// 途中で止めても、それまでに集めた分は残す。
+		// 途中で止めても、それまでに集めた分は残す。止めた人の意図に反して公開しないよう、確認待ちに入れる。
+		halted := func() bool { return job.stopped.Load() || ctx.Err() != nil }
 		kept, excluded, e := r.absorb()
 		if e == nil {
 			run.Excluded = excluded
 			if s.AutoIngest && len(kept) > 0 {
 				var more int
-				run.Ingested, more, e = r.ingestNow(context.WithoutCancel(ctx), kept, reviews)
+				run.Ingested, more, e = r.ingestNow(context.WithoutCancel(ctx), kept, func() bool { return halted() || r.reviews.Load() != reviews })
 				run.Excluded += more
 			} else {
 				e = r.addPending(kept)
@@ -340,7 +341,7 @@ func (r *Runner) Start(ctx context.Context, scheduled bool) error {
 		defer r.mu.Unlock()
 		run.Finished, run.Result = time.Now().UTC(), ResultOK
 		switch {
-		case job.stopped || ctx.Err() != nil:
+		case halted():
 			run.Result = ResultStopped
 		case crawlErr != nil:
 			run.Result, run.Error = ResultFailed, crawlErr.Error()
@@ -362,7 +363,7 @@ func (r *Runner) Stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.running != nil {
-		r.running.stopped = true
+		r.running.stopped.Store(true)
 		r.running.stop()
 	}
 }
@@ -593,16 +594,16 @@ func (r *Runner) merge(recs []record.Record) (rest []record.Record, e error) {
 
 // ingestNowは、確認を待たずに索引へ入れる。同じページの古い確認待ちは、後から承認して索引を巻き戻せないよう外す。
 // 途中で失敗したり止まったりしても、確認待ちには新しいほうが残る。
-// 巡回の間に手動の確認へ変わっていれば、索引に入れずに確認待ちに残す。
-func (r *Runner) ingestNow(ctx context.Context, recs []record.Record, reviews int64) (added, excluded int, err error) {
+// 巡回の間に手動の確認へ変わっているか、reviewが真なら、索引に入れずに確認待ちに残す。
+func (r *Runner) ingestNow(ctx context.Context, recs []record.Record, review func() bool) (added, excluded int, err error) {
 	r.files.Lock()
 	defer r.files.Unlock()
 	rest, e := r.merge(recs)
 	if e != nil {
 		return 0, 0, e
 	}
-	// 設定を読んだ後に数えると、読む前に保存された分をすべて数えられる。
-	if !r.Settings().AutoIngest || r.reviews.Load() != reviews {
+	// 設定を読んだ後にreviewを調べると、読む前に保存された分をすべて数えられる。
+	if !r.Settings().AutoIngest || review() {
 		return 0, 0, nil
 	}
 	if added, excluded, e = r.Ingest(ctx, recs); e != nil {

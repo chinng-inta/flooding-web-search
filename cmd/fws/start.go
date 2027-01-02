@@ -57,6 +57,12 @@ func start(f *flag.FlagSet, args []string) error {
 		if p.address == "" {
 			return fmt.Errorf("%sに%sがありません。画面を開けないため、起動しません", path, p.name)
 		}
+		// 0は空いている番号をOSに選ばせる指定で、選ばれた番号がここからは分からない。
+		if _, port, e := net.SplitHostPort(p.address); e == nil {
+			if n, e := net.LookupPort("tcp", port); e == nil && n == 0 {
+				return fmt.Errorf("%sの%sの番号が0です。1〜65535のどれかに決めてください\nSet a fixed port (1-65535) for %s in %s", path, p.name, p.name, path)
+			}
+		}
 		l, e := net.Listen("tcp", p.address)
 		if e != nil {
 			return fmt.Errorf("%sを使えません。他のソフトが使っている場合は、そのソフトを閉じるか、%sの%sの番号を変えてください\n%s is not available. Close the program that uses it, or change %s in %s: %w", p.address, path, p.name, p.address, p.name, path, e)

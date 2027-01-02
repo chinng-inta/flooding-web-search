@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/chinng-inta/flooding-web-search/internal/config"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestPrepareConfigIsSearchOnlyAndKeepsExisting(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "利用者 の: 場所")
+	dir := filepath.Join(t.TempDir(), "利用者 の 場所")
 	path, created, e := prepareConfig(dir)
 	if e != nil || !created {
 		t.Fatal(created, e)
@@ -78,5 +79,17 @@ func TestOpenDirReadsRelativePathsLikeDaemon(t *testing.T) {
 	}
 	if _, e := os.Stat(c.AdminTokenPath()); e != nil {
 		t.Fatal("fwsdが作る合言葉を見つけられない", e)
+	}
+}
+
+// 番号が0だと、fwsdがどの番号で待っているか分からない。起動する前に断る。
+func TestStartNeedsFixedPort(t *testing.T) {
+	t.Chdir(t.TempDir()) // startは作業場所を変えるので、終わったら戻す
+	home := t.TempDir()
+	if e := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("api_listen: 127.0.0.1:0\nui: {listen: 127.0.0.1:18099}\n"), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	if e := run([]string{"start", "-dir", home, "-no-browser"}); e == nil || !strings.Contains(e.Error(), "1-65535") {
+		t.Error(e)
 	}
 }
