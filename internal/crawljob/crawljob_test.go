@@ -172,14 +172,6 @@ func TestAutoIngestRetiresOlderPending(t *testing.T) {
 		}
 		before, _ := f.Pending()
 		f.set.AutoIngest = true
-		f.broken = true
-		_ = f.Start(ctx, false)
-		f.Wait()
-		// 索引に入れられなかったときも、残るのは新しいほうだけ。
-		if p, _ := f.Pending(); len(p) != 2 || p[1].Title != "T1" {
-			t.Fatal(p)
-		}
-		f.broken = false
 		_ = f.Start(ctx, false)
 		f.Wait()
 		if _, _, e := f.Resolve(ctx, []string{Version(before[0])}, nil); !errors.Is(e, ErrChanged) {
@@ -190,6 +182,16 @@ func TestAutoIngestRetiresOlderPending(t *testing.T) {
 		}
 		if p, _ := f.Pending(); len(p) != 1 || p[0].Title != "other" {
 			t.Fatal("関係のない確認待ちまで変わった", p)
+		}
+		// 索引に入れられなかったときは、新しいほうだけを確認待ちに残す。
+		if e := f.addPending(before[:1]); e != nil {
+			t.Fatal(e)
+		}
+		f.broken = true
+		_ = f.Start(ctx, false)
+		f.Wait()
+		if p, _ := f.Pending(); len(p) != 2 || p[1].Title != "T1" {
+			t.Fatal(p)
 		}
 	}
 }
