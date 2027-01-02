@@ -61,9 +61,11 @@
 | D21 | 日本語の辞書は配布物に入れず、最初の起動時に取得する。版とSHA-256を固定し、違う内容は使わない | ADR-0012 |
 | D22 | 検索の期限は時刻と残り時間の両方で送り、受信側は自分の時計で数える。時刻との差は500msまでを通信の遅れ、それを超える分を時計のずれとみなす | ADR-0013 |
 | D23 | AIエージェントの窓口は、標準入出力のMCP（`fws mcp`）、合言葉つきで既定では無効のHTTPのMCP（`mcp.listen`）、ループバック限定のHTTP API。MCPのツールは読み取り専用とし、投入・削除・管理操作は出さない。使い方のスキルは`skills/`を正本とし、MCPからも配る | ADR-0014、ADR-0017、ADR-0018 |
-| D24 | クロールは別コマンド `fws crawl` がJSONLを書き出すところまでを行い、fwsd には組み込まない。設定の `crawl` は `false` のまま。分類に失敗したページは書き出さない | ADR-0015 |
+| D24 | クロールは別コマンド `fws crawl` がJSONLを書き出すところまでを行う。fwsd は処理を組み込まず、画面の設定に従って別プロセスとして起動する。設定の `crawl` は `false` のまま。分類に失敗したページは書き出さない | ADR-0015、ADR-0022 |
 | D25 | AIエージェント用のプラグインは`plugins/`に置き、`scripts/build_plugins.py`で作る。スキルの正本は`skills/`。実行ファイルと、確認を省く設定は入れない | ADR-0019 |
 | D26 | 自分が始める検索は、送る前に`fwsd`の中で調べ、止めるか置き換える。守る語と検索語はログにもエラーにも出さない | ADR-0020 |
+| D27 | 画面は`fwsd`に組み込み、既定では無効。同じPCだけから、`fws ui`の1回限りのリンクで開く。変更は設定ファイルを書き換えず差分で持つ。公開ピアの接続・提供・巡回は画面から変えない | ADR-0021 |
+| D28 | 画面から集めたページは、既定では利用者が確認してから索引に入れる。分類サービスのAPIキーは応答にもログにも出さない | ADR-0022 |
 
 ---
 
@@ -145,10 +147,11 @@
 ├── go.mod                   # module github.com/chinng-inta/flooding-web-search
 ├── cmd/
 │   ├── fwsd/                # ノードデーモン
-│   └── fws/                 # CLI（ingest / delete / search / mcp / keygen / status / health）
+│   └── fws/                 # CLI（ingest / delete / search / protect / ui / crawl / mcp / keygen / status / health）
 ├── internal/
 │   ├── alert/               # 証明書の監視、任意のWebhook通知
 │   ├── admission/           # 参加の受け付け（公開スイッチ、拒否・許可する鍵）
+│   ├── atomicfile/          # 途中で壊れないファイルの保存
 │   ├── config/              # YAML 設定の読み込み・検証
 │   ├── dictionary/          # 日本語の辞書の取得と読み込み
 │   ├── exclusion/           # 除外リスト（URL・ドメイン）の読み込みと照合
@@ -163,6 +166,12 @@
 │   ├── merge/               # URL 正規化、RRF
 │   ├── classifier/          # Classifier インターフェースと Jev・OpenAI・Gemini の実装
 │   ├── crawler/             # fws crawl の巡回、robots.txt、ページの解析、Web全体の巡回の記録
+│   ├── crawljob/            # 画面から動かす巡回（起動、予定、確認待ち、APIキー）
+│   ├── peering/             # 接続先と提供の、起動し直さない切り替え
+│   ├── queryguard/          # 検索語の保護
+│   ├── relays/              # 公式の中継の一覧
+│   ├── settings/            # 画面で変えた設定の差分
+│   ├── webui/               # ブラウザーの画面と、画面だけが使う窓口
 │   ├── api/                 # ローカル HTTP API、死活、管理操作、/metrics
 │   ├── version/             # ソフトウェアの版
 │   └── record/              # ディレクトリレコード型、検証、JSONL 読み書き
@@ -174,6 +183,7 @@
 │   ├── design.md            # 設計概要
 │   ├── getting-started.md   # 初めての人向けの導入手順
 │   ├── privacy.md           # 検索語と公開される情報
+│   ├── web-ui.md            # 画面で使う
 │   ├── content-policy.md    # 配る内容と削除の基準
 │   ├── relay.md             # VPSに公開ピアを置く手順
 │   ├── agents.md            # AIエージェントから使うときの注意と、ツール・HTTP APIの内容
@@ -383,6 +393,10 @@ auth_modeはchallenge/hello/hello_ackの必須フィールドで、両端の設�
 | 対応機能の一覧 | 32個 / 各64 bytes | 接続時 |
 | 参加者一覧の確認 | 10秒ごと、最大8MiB | 失敗時は直前の一覧を継続 |
 | 守る語 | 1000件、1語256バイト、ファイル1MiB | 自分の検索だけ |
+| 接続先をすべて替えるときの待ち | 10s | 新しい接続を待ってから、古い接続を切る |
+| 画面を開くリンク / 画面の鍵 | 5分・1回 / 使わずに12時間、各16個 | `ui.listen`を設定したときだけ |
+| 画面の要求 | 本文2MiB / 期限45s | 同上 |
+| 画面から動かす巡回 | 1回5000ページ、入口200件、Wikipedia 10言語、停止の猶予5s | 同時に1つ。確認待ちが20,000件を超えたら始めない |
 | 除外リストの確認 | 10秒ごと、最大16MiB | 失敗時は直前の一覧を継続。除外した分の補充は候補2000件まで |
 | 1 IP（IPv6は/64）あたり受信クエリ頻度 | peer_id単位の4倍（20 q/s・burst40） | trusted_relays/peersの鍵は対象外。表満杯時は共有枠 |
 | 1 peer_idあたり送信クエリ頻度 | 既定5 q/s・burst10。固定鍵のpeers[].query_rate/query_burstで明示指定 | 相手の受信設定を確認。拒否のみ計上 |

@@ -48,3 +48,6 @@ limits:
 # mcp:
 #   listen: 127.0.0.1:8090
 #   token_file: /run/fws/mcp.token
+# ブラウザーの画面（docs/web-ui.md）。省略時は待ち受けない。fws uiで開く。
+# ui:
+#   listen: 127.0.0.1:8081

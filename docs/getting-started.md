@@ -35,11 +35,19 @@ docker compose exec fws fws status
 docker compose exec fws fws search -q ニュース
 ```
 
+ブラウザーで使う場合は、次で表示されるリンクを、同じPCで5分以内に開く（[画面で使う](web-ui.md)）。
+
+```sh
+docker compose exec fws fws ui -config /etc/fws/config.yaml
+```
+
+8081番を他のソフトが使っていると起動に失敗する。その場合は[番号を変える](web-ui.md#見本より前からあるピアで使う)。
+
 WindowsではPowerShellを使う。Git Bashは`/etc/fws/config.yaml`のようなコンテナ内のパスをWindowsのパスに書き換えるため、このページの一部のコマンドが失敗する。Git Bashを使う場合は、先に`export MSYS_NO_PATHCONV=1`を実行する。
 
 ### 実行ファイルを使う場合
 
-[Releases](https://github.com/chinng-inta/flooding-web-search/releases)から、自分のOS用のファイルを取得して展開する。設定の`key_path`と`index_path`を、`data/identity.key`と`data/index-v3`に変える。
+[Releases](https://github.com/chinng-inta/flooding-web-search/releases)から、自分のOS用のファイルを取得して展開する。設定の`key_path`と`index_path`を、`data/identity.key`と`data/index-v3`に、`ui`の`listen`を`127.0.0.1:8081`に変え、`allow_non_loopback`の行を消す。
 
 ```sh
 ./fwsd -config config.yaml
@@ -50,6 +58,12 @@ WindowsではPowerShellを使う。Git Bashは`/etc/fws/config.yaml`のような
 ```sh
 ./fws status
 ./fws search -q ニュース
+```
+
+ブラウザーで使う場合は、次で表示されるリンクを、同じPCで5分以内に開く（[画面で使う](web-ui.md)）。
+
+```sh
+./fws ui -config config.yaml
 ```
 
 ### 日本語の辞書
@@ -136,7 +150,7 @@ docker compose up -d
 {"url":"https://example.com/post","title":"記事の題名","lang":"ja"}
 ```
 
-設定の`serve`を`true`にして起動し直し、投入する。
+[画面](web-ui.md)の設定で提供を始めるか、設定の`serve`を`true`にして起動し直し、投入する。画面で一度変えた後は、画面の設定が優先される。
 
 ```sh
 docker compose up -d --force-recreate

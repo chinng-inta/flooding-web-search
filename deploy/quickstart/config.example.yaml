@@ -5,6 +5,11 @@ public: false
 serve: false
 crawl: false
 api_listen: 127.0.0.1:8080
+# ブラウザーの画面。fws uiで開く（docs/web-ui.md）。
+# Dockerを使わない場合は listen を 127.0.0.1:8081 に変え、allow_non_loopback の行を消す。
+ui:
+  listen: 0.0.0.0:8081
+  allow_non_loopback: true # PC側の公開先は、compose.yamlで127.0.0.1に限っている
 # Dockerを使わない場合は data/identity.key と data/index-v3 に変える。
 key_path: /data/identity.key
 index_path: /data/index-v3
