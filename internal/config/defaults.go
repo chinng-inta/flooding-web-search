@@ -171,9 +171,11 @@ const (
 	CrawlStopTimeout  = 5 * time.Second
 	CrawlCheckEvery   = time.Minute
 	// 画面を開くリンクの期限と、画面を閉じたままにしたときの期限。
-	UILinkTimeout    = 5 * time.Minute
-	UISessionTimeout = 12 * time.Hour
-	MaxUISessions    = 16
+	UILinkTimeout     = 5 * time.Minute
+	StartPollInterval = 250 * time.Millisecond // fws startが、fwsdの起動を待つ間隔
+	StartPortTries    = 20                     // fws startが、空いている番号を探す数
+	UISessionTimeout  = 12 * time.Hour
+	MaxUISessions     = 16
 	// 検索と、分類サービスの試験が終わるまで待てる長さ。
 	UIRequestTimeout = 45 * time.Second
 	MaxUIBodyBytes   = 2 << 20

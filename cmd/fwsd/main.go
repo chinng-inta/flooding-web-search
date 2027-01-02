@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -311,12 +312,18 @@ func notReady(c config.Config, t *ws.Transport) []string {
 }
 func main() {
 	path := flag.String("config", "config.yaml", "設定ファイル")
+	attached := flag.Bool("until-stdin-closes", false, "標準入力が閉じたら止める。fws startが使う")
 	flag.Parse()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	// 2回目の合図では待たずに終了できるよう、既定の動作へ戻す。
 	context.AfterFunc(stop, cancel)
+	if *attached {
+		// 端末を閉じた合図では即座に終わらず、fws startが止まって標準入力が閉じるのを待って、順に終える。
+		signal.Ignore(syscall.SIGHUP)
+		go func() { _, _ = io.Copy(io.Discard, os.Stdin); cancel() }()
+	}
 	if e := run(stop, *path); e != nil {
 		slog.Error("ノード停止", "error", e, "peer_id", "", "query_id", "", "hops_remaining", 0)
 		os.Exit(1)

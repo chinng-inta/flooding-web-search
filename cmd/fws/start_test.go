@@ -1,0 +1,60 @@
+package main
+
+import (
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/chinng-inta/flooding-web-search/internal/config"
+	"github.com/chinng-inta/flooding-web-search/internal/relays"
+)
+
+func TestPrepareConfigIsSearchOnlyAndKeepsExisting(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "利用者 の: 場所")
+	path, created, e := prepareConfig(dir)
+	if e != nil || !created {
+		t.Fatal(created, e)
+	}
+	c, e := config.Load(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if c.Public || c.Serve || c.UI.AllowNonLoopback || len(c.Peers) != len(relays.All()) || c.APIListen == c.UI.Listen {
+		t.Fatalf("%+v", c)
+	}
+	if c.KeyPath != filepath.Join(dir, "data", "identity.key") || c.IndexPath != filepath.Join(dir, "data", "index-v3") {
+		t.Fatal(c.KeyPath, c.IndexPath)
+	}
+	own := []byte("serve: true\n")
+	if e = os.WriteFile(path, own, 0o600); e != nil {
+		t.Fatal(e)
+	}
+	if _, created, e = prepareConfig(dir); e != nil || created {
+		t.Fatal(created, e)
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(own) {
+		t.Fatalf("既存の設定が変わった: %s", got)
+	}
+}
+
+func TestFreePortSkipsUsedAndExcepted(t *testing.T) {
+	l, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	used := l.Addr().(*net.TCPAddr).Port
+	got, e := freePort(used, used+1)
+	if e != nil || got <= used+1 {
+		t.Fatal(used, got, e)
+	}
+}
+
+func TestOpenBrowserRefusesOtherLinks(t *testing.T) {
+	for _, link := range []string{"https://example.com/", "http://127.0.0.1.example.com/", "file:///etc/passwd", "http://localhost/"} {
+		if openBrowser(link) == nil {
+			t.Error(link)
+		}
+	}
+}
