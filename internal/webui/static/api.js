@@ -6,8 +6,17 @@ export class ApiError extends Error {
 }
 export const hasSession = () => !!sessionStorage.getItem(slot);
 
+// changesは、何かを変える要求を始めた回数と終えた回数の和。読み直す間に、利用者の操作があったかを見分ける。
+let count = 0;
+export const changes = () => count;
+export async function api(method, path, body, background) {
+  if (method === 'GET') return request(method, path, body, background);
+  count++;
+  try { return await request(method, path, body, background); } finally { count++; }
+}
+
 // backgroundは、利用者の操作ではなく、画面が数秒ごとに行う更新。使っていない画面の期限を延ばさない。
-export async function api(method, path, body, background = false) {
+async function request(method, path, body, background = false) {
   const headers = { Authorization: `Bearer ${sessionStorage.getItem(slot) || ''}` };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (background) headers['X-FWS-Background'] = '1';

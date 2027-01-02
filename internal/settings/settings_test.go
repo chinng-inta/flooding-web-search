@@ -71,6 +71,19 @@ func TestPeersAndReopen(t *testing.T) {
 	}
 }
 
+// 壊れた差分を、変更なしとして使わない。外した中継への接続や、止めた提供が戻ってしまう。
+func TestOpenRejectsDamagedFile(t *testing.T) {
+	for raw, ok := range map[string]bool{`{}`: true, `{"serve":false,"crawler":{}}`: true, ``: false, `null`: false, `{"serve":false}{}`: false, `{"serve":false} x`: false} {
+		path := filepath.Join(t.TempDir(), "settings.json")
+		if e := os.WriteFile(path, []byte(raw), 0o600); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := Open(path, config.Defaults()); (e == nil) != ok {
+			t.Errorf("%q: %v", raw, e)
+		}
+	}
+}
+
 func TestCrawlerCheckAndNext(t *testing.T) {
 	ok := Crawler{Mode: CrawlWeb, Agent: "my-crawler/1.0 (+https://www.example.net/bot)", Wikipedia: []string{"ja"}, Limit: 100, Provider: "jev", Scheduled: true, DailyAt: "04:00", TimeZone: "Asia/Tokyo"}
 	if e := ok.check(); e != nil {

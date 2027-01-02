@@ -197,6 +197,14 @@ func TestScreenSwitchesPeersAndServe(t *testing.T) {
 		t.Fatal("提供していないのに見つかる", got)
 	}
 
+	// 画面が「自分の索引だけ」と見せた検索は、その間につながっていても、外へ送らない。
+	for _, local := range []bool{true, false} {
+		got := s.ok("POST", "/api/search", map[string]any{"query": word, "local": local})
+		if sent := got["stats"].(map[string]any)["sent"]; (sent == float64(0)) != local || len(got["hits"].([]any)) != 1 {
+			t.Fatal(local, got)
+		}
+	}
+
 	s.fails("PUT", "/api/serve", map[string]any{"serve": true}, 409, "confirm_serve")
 	s.ok("PUT", "/api/serve", map[string]any{"serve": true, "confirm": true})
 	until(t, "提供の開始", func() bool { return hits(relay, word) == 1 })
@@ -248,6 +256,54 @@ func TestResetAsksBeforeServing(t *testing.T) {
 	d.wait(t)
 }
 
+// 集めたページが公開されることを見せていない画面からは、公開を始めない。
+func TestSharingNeedsWhatWasShown(t *testing.T) {
+	dir, listen := t.TempDir(), freeAddress(t)
+	crawler := filepath.Join(dir, "crawler")
+	if e := os.MkdirAll(crawler, 0o700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(crawler, "pending.jsonl"), []byte(seedLine+"\n"), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	d := startWith(t, dir, func(*daemon) string { return fmt.Sprintf("serve: true\nui: {listen: %q}\n", listen) })
+	s, _ := openScreen(t, d)
+	keys := []any{s.ok("GET", "/api/crawler/pending", nil)["items"].([]any)[0].(map[string]any)["key"]}
+	s.fails("POST", "/api/crawler/pending", map[string]any{"approve": keys, "public": false}, 409, "crawl_public")
+
+	s.ok("PUT", "/api/serve", map[string]any{"serve": false})
+	crawl := map[string]any{"mode": "sites", "agent": "test/1.0 (+https://www.example.net/bot)", "seeds": []string{"https://www.example.com/"}, "limit": 5, "auto_ingest": true}
+	s.ok("PUT", "/api/crawler", map[string]any{"settings": crawl, "revision": s.ok("GET", "/api/crawler", nil)["revision"]})
+	s.fails("PUT", "/api/serve", map[string]any{"serve": true, "confirm": true}, 409, "confirm_serve")
+	s.fails("POST", "/api/settings/reset", map[string]any{"confirm": true}, 409, "confirm_serve")
+	s.ok("PUT", "/api/serve", map[string]any{"serve": true, "confirm": true, "auto_ingest": true})
+	if got := s.ok("POST", "/api/crawler/pending", map[string]any{"approve": keys, "public": true}); got["added"] != float64(1) {
+		t.Fatal(got)
+	}
+	d.stop()
+	d.wait(t)
+}
+
+// 取り込みでは、どのサイトでも、書かれた上限を超えない。
+func TestImportNeverRaisesLimit(t *testing.T) {
+	listen := freeAddress(t)
+	d := startWith(t, t.TempDir(), func(*daemon) string { return fmt.Sprintf("ui: {listen: %q}\n", listen) })
+	s, _ := openScreen(t, d)
+	const agent = "agent: test/1.0 (+https://www.example.net/bot)\n"
+	for yaml, want := range map[string][2]any{
+		"sites:\n  - {start: 'https://a.example/', limit: 10}\n  - {start: 'https://b.example/', limit: 200}\n": {float64(10), true},
+		"sites:\n  - {start: 'https://a.example/', limit: 70}\n  - {start: 'https://b.example/'}\n":             {float64(50), true},
+		"sites:\n  - {start: 'https://a.example/x,y', limit: 10}\n":                                             {float64(10), false},
+	} {
+		got := s.ok("POST", "/api/crawler/import", map[string]string{"yaml": agent + yaml})
+		if limit := got["settings"].(map[string]any)["limit"]; limit != want[0] || got["limit_lowered"] != want[1] {
+			t.Error(yaml, got)
+		}
+	}
+	d.stop()
+	d.wait(t)
+}
+
 // APIキーは保存できるが、画面の応答には出ない。集めたページは、確認するまで検索に出ない。
 func TestScreenKeepsKeysAndHoldsPages(t *testing.T) {
 	dir, listen := t.TempDir(), freeAddress(t)
@@ -280,7 +336,7 @@ func TestScreenKeepsKeysAndHoldsPages(t *testing.T) {
 	if len(keys) != 2 || slices.Contains(keys, "") {
 		t.Fatal(items)
 	}
-	if got := s.ok("POST", "/api/crawler/pending", map[string]any{"approve": keys[:1], "discard": keys[1:]}); got["added"] != float64(1) {
+	if got := s.ok("POST", "/api/crawler/pending", map[string]any{"approve": keys[:1], "discard": keys[1:], "public": true}); got["added"] != float64(1) {
 		t.Fatal(got)
 	}
 	if hits(d, "bread") != 1 || s.ok("GET", "/api/crawler/pending", nil)["total"] != float64(0) {

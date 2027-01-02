@@ -3,7 +3,6 @@
 package queryguard
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/chinng-inta/flooding-web-search/internal/atomicfile"
 	"github.com/chinng-inta/flooding-web-search/internal/config"
+	"github.com/chinng-inta/flooding-web-search/internal/strictjson"
 )
 
 // KindWordは、利用者が登録した語を表す。ほかの種類は、書式から見分ける（patterns.go）。
@@ -97,10 +97,8 @@ func Open(path string) (*Guard, error) {
 	var s Settings
 	if len(raw) > config.MaxQueryGuardFileBytes {
 		e = errors.New("大きすぎます")
-	} else {
-		d := json.NewDecoder(bytes.NewReader(raw))
-		d.DisallowUnknownFields()
-		e = d.Decode(&s)
+	} else if e = strictjson.Object(raw, &s); e == nil && s.Words == nil {
+		e = errors.New("wordsがありません") // 登録がなくても、保存するときは空の一覧を書く
 	}
 	if e == nil {
 		s, g.list, e = prepare(s)

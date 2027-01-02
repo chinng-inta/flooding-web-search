@@ -2,7 +2,6 @@
 package settings
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/chinng-inta/flooding-web-search/internal/atomicfile"
 	"github.com/chinng-inta/flooding-web-search/internal/config"
+	"github.com/chinng-inta/flooding-web-search/internal/strictjson"
 )
 
 // Peerは画面で足した接続先。鍵は必須。
@@ -82,9 +82,7 @@ func Open(path string, base config.Config) (*Store, error) {
 		e = errors.New("大きすぎます")
 	}
 	if e == nil {
-		d := json.NewDecoder(bytes.NewReader(raw))
-		d.DisallowUnknownFields()
-		e = d.Decode(&s.now)
+		e = strictjson.Object(raw, &s.now)
 	}
 	if e == nil {
 		e = s.check(s.now)

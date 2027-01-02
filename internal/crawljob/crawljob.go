@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -91,7 +92,8 @@ type Runner struct {
 	state   saved
 	running *running
 	wake    chan struct{}
-	files   sync.Mutex // 確認待ちのファイルを守る
+	files   sync.Mutex   // 確認待ちのファイルを守る
+	reviews atomic.Int64 // 一覧を見てから入れる設定を、保存した回数
 }
 
 type running struct {
@@ -182,6 +184,14 @@ func (r *Runner) checked() time.Time {
 	return r.state.Checked
 }
 
+// Changedは、設定を保存した直後に、保存の順番どおりに呼ぶ。
+// 巡回の途中で確認ありにしたことを、終わる前に自動へ戻しても忘れないため。
+func (r *Runner) Changed(s settings.Crawler) {
+	if !s.AutoIngest {
+		r.reviews.Add(1)
+	}
+}
+
 // Rescheduleは設定を変えたときに呼ぶ。変える前の時刻を、逃した予定として扱わない。
 // 戻った後は、変える前の設定で索引に入れることはない。
 func (r *Runner) Reschedule() {
@@ -250,6 +260,7 @@ func (r *Runner) fail(e error) {
 
 // Startは巡回を1つ始め、終わりを待たずに戻る。ctxが終わると巡回も止まる。
 func (r *Runner) Start(ctx context.Context, scheduled bool) error {
+	reviews := r.reviews.Load() // 設定より先に読み、間に変わった分も数える
 	s := r.Settings()
 	if !s.Configured() {
 		return ErrNotSet
@@ -310,7 +321,7 @@ func (r *Runner) Start(ctx context.Context, scheduled bool) error {
 			run.Excluded = excluded
 			if s.AutoIngest && len(kept) > 0 {
 				var more int
-				run.Ingested, more, e = r.ingestNow(context.WithoutCancel(ctx), kept)
+				run.Ingested, more, e = r.ingestNow(context.WithoutCancel(ctx), kept, reviews)
 				run.Excluded += more
 			} else {
 				e = r.addPending(kept)
@@ -562,14 +573,15 @@ func (r *Runner) merge(recs []record.Record) (rest []record.Record, e error) {
 // ingestNowは、確認を待たずに索引へ入れる。同じページの古い確認待ちは、後から承認して索引を巻き戻せないよう外す。
 // 途中で失敗したり止まったりしても、確認待ちには新しいほうが残る。
 // 巡回の間に手動の確認へ変わっていれば、索引に入れずに確認待ちに残す。
-func (r *Runner) ingestNow(ctx context.Context, recs []record.Record) (added, excluded int, err error) {
+func (r *Runner) ingestNow(ctx context.Context, recs []record.Record, reviews int64) (added, excluded int, err error) {
 	r.files.Lock()
 	defer r.files.Unlock()
 	rest, e := r.merge(recs)
 	if e != nil {
 		return 0, 0, e
 	}
-	if !r.Settings().AutoIngest {
+	// 設定を読んだ後に数えると、読む前に保存された分をすべて数えられる。
+	if !r.Settings().AutoIngest || r.reviews.Load() != reviews {
 		return 0, 0, nil
 	}
 	if added, excluded, e = r.Ingest(ctx, recs); e != nil {

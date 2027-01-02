@@ -63,7 +63,7 @@ var (
 	urlUser      = regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^\s/@:]*:[^\s/@]+@`)
 	urlSecret    = regexp.MustCompile(`[?&](?:sig|signature|code|auth|session|sessionid)=[^\s&]{8,}`)
 	address      = regexp.MustCompile(`[0-9]{1,3}(?:\.[0-9]{1,3}){3}`)
-	internalHost = regexp.MustCompile(`(?:^|[^a-z0-9.-])((?:[a-z0-9-]+\.)+(?:internal|corp|lan|intranet|local|localdomain|home\.arpa))(?:$|[^a-z0-9.-])`)
+	internalHost = regexp.MustCompile(`(?:^|[^a-z0-9.-])((?:[a-z0-9-]+\.)+(?:internal|corp|lan|intranet|local|localdomain|home\.arpa))\.?(?:$|[^a-z0-9.-])`)
 	userPath     = regexp.MustCompile(`(?:[a-z]:[\\/]users[\\/]|/home/|/users/)([a-z0-9._-]+)`)
 )
 
@@ -84,7 +84,7 @@ func isPhone(s string) bool {
 		}
 		found := s[m[2]:m[3]]
 		n := len(digits(found))
-		if found[0] == '+' && n >= 9 && n <= 15 || found[0] == '0' && (n == 10 || n == 11) {
+		if found[0] == '+' && worldPhone(found) || found[0] == '0' && (n == 10 || n == 11) {
 			return true
 		}
 		s = s[m[2]+1:]
@@ -92,9 +92,48 @@ func isPhone(s string) bool {
 	return false
 }
 
-func isCard(s string) bool {
+// worldPhoneは、国番号つきの番号かを返す。後ろに年などの数字が続いていても、区切りまでの9〜15桁で見分ける。
+func worldPhone(s string) bool {
+	n := 0
+	for i := 1; i <= len(s); i++ {
+		if i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			n++
+		} else if n >= 9 && n <= 15 {
+			return true
+		}
+	}
+	return false
+}
+
+// numbersは、続く数字の全体と、その中にある、よく使う区切り方の番号を返す。
+// 前後に年などの数字が並んでいても、番号だけを取り出して調べるため。
+func numbers(s string, shapes ...[]int) []string {
+	var out []string
 	for _, run := range digitRun.FindAllString(s, -1) {
-		d := digits(run)
+		out = append(out, digits(run))
+		groups := strings.FieldsFunc(run, func(r rune) bool { return r == ' ' || r == '-' })
+		for i := range groups {
+			for _, shape := range shapes {
+				if i+len(shape) <= len(groups) && fits(groups[i:], shape) {
+					out = append(out, strings.Join(groups[i:i+len(shape)], ""))
+				}
+			}
+		}
+	}
+	return out
+}
+
+func fits(groups []string, shape []int) bool {
+	for i, n := range shape {
+		if len(groups[i]) != n {
+			return false
+		}
+	}
+	return true
+}
+
+func isCard(s string) bool {
+	for _, d := range numbers(s, []int{4, 4, 4, 4}, []int{4, 6, 5}, []int{4, 6, 4}, []int{16}, []int{15}, []int{14}) {
 		ok := len(d) == 16 && strings.ContainsRune("23456", rune(d[0])) ||
 			len(d) == 15 && (strings.HasPrefix(d, "34") || strings.HasPrefix(d, "37")) ||
 			len(d) == 14 && (strings.HasPrefix(d, "30") || strings.HasPrefix(d, "36") || strings.HasPrefix(d, "38"))
@@ -121,8 +160,7 @@ func luhn(d string) bool {
 
 // isMyNumberは、12桁のうち検査用の数字まで合うものだけを見る。
 func isMyNumber(s string) bool {
-	for _, run := range digitRun.FindAllString(s, -1) {
-		d := digits(run)
+	for _, d := range numbers(s, []int{4, 4, 4}, []int{12}) {
 		if len(d) != 12 {
 			continue
 		}
@@ -164,12 +202,16 @@ func isInternal(s string) bool {
 			return true
 		}
 	}
-	for _, m := range internalHost.FindAllStringSubmatch(s, -1) {
-		if !slices.Contains(publicHosts, m[1]) && !strings.HasSuffix(m[1], ".svc.cluster.local") {
+	for {
+		m := internalHost.FindStringSubmatchIndex(s)
+		if m == nil {
+			return false
+		}
+		if host := s[m[2]:m[3]]; !slices.Contains(publicHosts, host) && !strings.HasSuffix(host, ".svc.cluster.local") {
 			return true
 		}
+		s = s[m[3]:] // 後ろの区切りは、次の名前の前の区切りでもあるので残す
 	}
-	return false
 }
 
 var publicUsers = []string{"user", "username", "users", "you", "yourname", "your-name", "me", "root", "runner", "ubuntu", "pi", "public", "default", "linuxbrew", "node", "shared", "name", "..."}

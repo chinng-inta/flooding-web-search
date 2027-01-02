@@ -1,11 +1,12 @@
 // 画面の全体。文字列はすべてtextContentで入れ、HTMLとして解釈させない。
-import { api, login, hasSession, ApiError } from './api.js';
+import { api, changes, login, hasSession, ApiError } from './api.js';
 import { languages, loadLanguage, t, known, language, number, when } from './i18n.js';
 import { h, button, field, check, status, fill } from './dom.js';
 
 const root = document.getElementById('app');
-const ui = { tab: 'links', state: null };
-let poll = 0;
+// refreshは、3秒ごとにui.stateを読み直した後に呼ぶ。今の内容で決まる案内は、ここで追従させる。
+const ui = { tab: 'links', state: null, refresh: [] };
+let poll = 0, polling = false;
 
 function failed(line, error) {
   if (error instanceof ApiError && error.code === 'session_expired') { closed('session_expired'); return; }
@@ -104,7 +105,7 @@ function linksPage() {
     const b = button(t('links.remove'), 'plain', () => busy(b, line, async () => { ui.state = await api('DELETE', '/api/peers', { url: p.url }); draw(); return t('links.removed'); }));
     return b;
   }
-  ui.refresh = draw;
+  ui.refresh.push(draw);
   draw();
   return [h('section', {},
     h('h1', {}, t('links.title')), h('p', { class: 'quiet' }, t('links.about')),
@@ -122,16 +123,21 @@ function addPeer(draw) {
   const line = status();
   const body = () => ({ url: url.value.trim(), peer_id: key.value.trim(), auth_mode: mode.value });
   const test = button(t('add.test'), '', () => busy(test, line, async () => {
-    const r = await api('POST', '/api/peers/probe', body());
+    const tested = body();
+    const r = await api('POST', '/api/peers/probe', tested);
+    // 待つ間に書き換えた接続先に、前の結果を見せない。
+    if (JSON.stringify(tested) !== JSON.stringify(body())) return '';
     if (!r.ok) throw Object.assign(new Error('probe'), { text: t(`reason.${r.reason}`, { version: r.remote_version || '?' }) });
-    return t(mode.value === 'trusted_proxy' ? 'add.okProxy' : 'add.ok');
+    return t(tested.auth_mode === 'trusted_proxy' ? 'add.okProxy' : 'add.ok');
   }));
   const add = button(t('add.save'), 'main', () => busy(add, line, async () => {
-    ui.state = await api('POST', '/api/peers', body());
-    url.value = key.value = '';
+    const added = body();
+    ui.state = await api('POST', '/api/peers', added);
+    if (JSON.stringify(added) === JSON.stringify(body())) url.value = key.value = '';
     draw();
     return t('add.saved');
   }));
+  for (const input of [url, key, mode]) input.addEventListener('input', () => { if (!test.disabled && !add.disabled) line.show(''); });
   return h('section', {}, h('h2', {}, t('add.title')), h('p', { class: 'quiet' }, t('add.about')),
     field(t('add.url'), url), field(t('add.key'), key, t('add.keyHint')), field(t('add.mode'), mode),
     h('div', { class: 'row' }, test, add), line);
@@ -139,12 +145,13 @@ function addPeer(draw) {
 
 function resetPanel(draw) {
   const line = status(), ask = h('div', {});
-  const send = (confirm) => async () => {
+  const send = (confirm) => async (seen) => {
     try {
-      ui.state = await api('POST', '/api/settings/reset', { confirm });
+      ui.state = await api('POST', '/api/settings/reset', { confirm, ...seen });
     } catch (e) {
       if (!(e instanceof ApiError) || e.code !== 'confirm_serve') throw e;
       // 設定ファイルでは提供する。止めている今の状態から戻す前に、もう一度確かめる。
+      if (confirm) ui.state = await api('GET', '/api/state'); // 見せた後に、自動で入れる設定に変わっていた
       askServe(ask, line, send(true), () => b.focus());
       return '';
     }
@@ -172,10 +179,20 @@ function searchPage() {
   api('GET', '/api/categories').then((paths) => category.append(...paths.map((p) => h('option', { value: p }, p))), () => {});
   const line = status(), results = h('div', { 'aria-live': 'polite' });
   const go = button(t('search.title'), 'main', () => {});
+  // 送る先は、画面に出している案内のとおりにする。つながったことに画面が気付く前なら、自分の索引だけを調べる。
+  const where = h('p', { class: 'quiet', role: 'status' });
+  let local;
+  function tell() {
+    if (local === !ui.state.connections) return;
+    local = !ui.state.connections;
+    where.textContent = t(local ? 'search.localOnly' : 'search.goesTo');
+  }
   go.type = 'submit';
   const form = h('form', {}, field(t('search.query'), query, t('search.hint')),
     h('div', { class: 'pair' }, field(t('search.lang'), lang), field(t('search.category'), category)),
-    h('div', { class: 'row' }, go), h('p', { class: 'quiet' }, t(ui.state.connections ? 'search.goesTo' : 'search.localOnly')));
+    h('div', { class: 'row' }, go), where);
+  ui.refresh.push(tell);
+  tell();
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const text = query.value.trim();
@@ -183,7 +200,7 @@ function searchPage() {
     fill(results);
     busy(go, line, async () => {
       try {
-        show(await api('POST', '/api/search', { query: text, lang: lang.value, category: category.value }));
+        show(await api('POST', '/api/search', { query: text, lang: lang.value, category: category.value, local }));
       } catch (e) {
         if (!(e instanceof ApiError) || e.code !== 'query_blocked' || !e.body.kinds) throw e;
         fill(results, blockedNote(e.body.kinds));
@@ -262,9 +279,12 @@ function guardPanel() {
     const action = h('select', {}, h('option', { value: 'replace' }, t('guard.replace')), h('option', { value: 'block' }, t('guard.block')));
     const toField = field(t('guard.to'), to, t('guard.toHint'));
     action.addEventListener('change', () => { toField.hidden = action.value !== 'replace'; });
-    const add = button(t('guard.add'), 'main', () => busy(add, line, () => save((v) => ({ words: [...v.words, { word: word.value, action: action.value, replace: action.value === 'replace' ? to.value : '' }] }))));
+    const add = button(t('guard.add'), 'main', () => {
+      const entry = { word: word.value, action: action.value, replace: action.value === 'replace' ? to.value : '' };
+      busy(add, line, () => save((v) => ({ words: [...v.words, entry] })));
+    });
     const found = h('select', {}, h('option', { value: '' }, t('guard.strip')), h('option', { value: 'stop', selected: now.stop }, t('guard.block')));
-    found.addEventListener('change', () => busy(found, line, () => save(() => ({ stop: found.value === 'stop' }))));
+    found.addEventListener('change', () => { const stop = found.value === 'stop'; busy(found, line, () => save(() => ({ stop }))); });
     fill(body,
       now.words.length ? h('ul', { class: 'list' }, ...now.words.map((w) => {
         const drop = button(t('guard.remove'), 'plain', () => busy(drop, line, () => save((v) => ({ words: v.words.filter((x) => x.word !== w.word) }))));
@@ -286,16 +306,29 @@ function guardPanel() {
   return box;
 }
 
-// askServeは、索引の提供を始める前に、何が公開されるかを見せて確かめる。
+// askServeは、索引の提供を始める前に、何が公開されるかを見せて確かめる。startには、見せた内容を渡す。
 function askServe(ask, line, start, cancelled) {
-  const yes = button(t('serve.yes'), 'main', () => busy(yes, line, start)), no = button(t('common.cancel'), '', () => { fill(ask); cancelled(); });
+  const seen = { auto_ingest: !!ui.state.auto_ingest };
+  const yes = button(t('serve.yes'), 'main', () => busy(yes, line, () => start(seen))), no = button(t('common.cancel'), '', () => { fill(ask); cancelled(); });
   fill(ask, h('div', { class: 'notice' }, h('p', {}, t('serve.ask', { n: number(ui.state.documents || 0) })), ui.state.auto_ingest ? h('p', {}, t('serve.askAuto')) : null, h('div', { class: 'row' }, yes, no)));
   yes.focus();
 }
 
 function servePanel(locked) {
   const line = status(), ask = h('div', {});
-  const send = (serve) => async () => { ui.state = await api('PUT', '/api/serve', { serve, confirm: serve }); draw(); return t(serve ? 'serve.started' : 'serve.stopped'); };
+  const send = (serve) => async (seen) => {
+    try {
+      ui.state = await api('PUT', '/api/serve', { serve, confirm: serve, ...seen });
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== 'confirm_serve') throw e;
+      // 見せた後に、集めたページを自動で入れる設定に変わっていた。今の内容を見せて、もう一度確かめる。
+      ui.state = await api('GET', '/api/state');
+      askServe(ask, line, send(true), () => box.input.focus());
+      return '';
+    }
+    draw();
+    return t(serve ? 'serve.started' : 'serve.stopped');
+  };
   const box = check(t('serve.label'), false, () => {
     if (!box.input.checked) { fill(ask); busy(box.input, line, send(false)).then(draw); return; }
     box.input.checked = false;
@@ -303,8 +336,10 @@ function servePanel(locked) {
   });
   box.input.disabled = locked;
   const now = h('p', { class: 'quiet' });
-  function draw() { box.input.checked = ui.state.serve; now.textContent = t(ui.state.serve ? 'serve.on' : 'serve.off'); fill(ask); }
+  let shown;
+  function draw() { shown = ui.state.serve; box.input.checked = shown; now.textContent = t(ui.state.serve ? 'serve.on' : 'serve.off'); fill(ask); }
   draw();
+  ui.refresh.push(() => { if (ui.state.serve !== shown && !box.input.disabled) draw(); });
   return h('section', {}, h('h2', {}, t('serve.title')), box, now, ask, line);
 }
 
@@ -320,7 +355,7 @@ function crawlerPanel(locked) {
   const box = h('section', {}, h('h2', {}, t('crawl.title')), h('p', { class: 'quiet' }, t('crawl.about')));
   const report = h('div', { 'aria-live': 'polite' }), form = h('div', {}), line = status(), pending = h('div', {});
   box.append(report, pending, form);
-  let now, showing = false;
+  let now, showing = false, tellPending = () => {}, showKey = () => {};
   const act = (b, path, done) => busy(b, line, async () => { now = { ...await api('POST', path), settings: now.settings, revision: now.revision }; return t(done); }).then(drawReport);
 
   function drawReport() {
@@ -350,16 +385,29 @@ function crawlerPanel(locked) {
   async function drawPending() {
     const r = await api('GET', '/api/crawler/pending');
     now.pending = r.total;
+    if (!showing) return; // 待つ間に閉じた
     if (!r.total) { showing = false; fill(pending); return; }
     const boxes = r.items.map((x) => h('input', { type: 'checkbox', checked: true, 'aria-label': x.title }));
     const keys = (on) => r.items.filter((_, i) => boxes[i].checked === on).map((x) => x.key);
+    // 誰に見えるようになるかを見せた文。提供を始めたり止めたりしたら、一緒に変える。
+    const about = h('p', { class: 'quiet', role: 'status' });
+    let open;
+    tellPending = () => {
+      if (open === ui.state.serve) return;
+      open = ui.state.serve;
+      about.textContent = t(open ? 'pending.public' : 'pending.private');
+    };
+    tellPending();
     const decide = (b, approve, discard) => busy(b, line, async () => {
       let out;
       try {
-        out = await api('POST', '/api/crawler/pending', { approve, discard });
+        out = await api('POST', '/api/crawler/pending', { approve, discard, public: open });
       } catch (e) {
         // 見ている間に内容が変わった。今の一覧を見せて、もう一度選んでもらう。
-        if (e instanceof ApiError && e.code === 'crawl_changed') { await drawPending(); drawReport(); }
+        if (e instanceof ApiError && (e.code === 'crawl_changed' || e.code === 'crawl_public')) {
+          ui.state = await api('GET', '/api/state');
+          await drawPending(); drawReport();
+        }
         throw e;
       }
       await drawPending(); drawReport();
@@ -369,7 +417,7 @@ function crawlerPanel(locked) {
     const no = button(t('pending.discard'), '', () => decide(no, [], r.items.map((x) => x.key)));
     const hide = button(t('common.close'), 'plain', () => { showing = false; fill(pending); drawReport(); });
     fill(pending, h('h3', {}, t('pending.title', { n: number(r.items.length), total: number(r.total) })),
-      h('p', { class: 'quiet' }, t(ui.state.serve ? 'pending.public' : 'pending.private')),
+      about,
       h('ul', { class: 'list' }, ...r.items.map((x, i) => h('li', { class: 'peer hit' }, boxes[i], h('div', {}, link(x.url, x.title), h('div', { class: 'addr' }, x.url),
         x.description ? h('div', {}, x.description) : null,
         x.categories ? h('div', { class: 'quiet' }, x.categories.join(', ')) : null)))),
@@ -408,11 +456,20 @@ function crawlerPanel(locked) {
       else if (!none.disabled && filled) { provider.value = 'none'; filled = false; }
       const p = now.providers.find((x) => x.id === provider.value);
       classify.hidden = !p;
-      if (p) { model.placeholder = t('classify.default', { model: p.model }); drawKey(p); }
+      if (p) {
+        model.placeholder = t('classify.default', { model: p.model });
+        if (keyBox.dataset.provider !== p.id) { keyBox.dataset.provider = p.id; keyLine = status(); fill(keyPlace, keyLine); }
+        drawKey(p);
+      }
     }
-    const keyBox = h('div', {}), keyLine = status();
+    // 保存やテストを待つ間に、分類サービスの選択が変わることがある。遅れた結果で、今の選択の表示を変えない。
+    // 結果の行はサービスごとに作り、前のサービスの結果は、外した行に出る。
+    const keyBox = h('div', {}), keyPlace = h('div', {});
+    let keyLine = status();
+    fill(keyPlace, keyLine);
+    showKey = (id) => { if (provider.value === id) drawKey(now.providers.find((x) => x.id === id)); };
     function drawKey(p) {
-      const update = async (b, method, body, done) => busy(b, keyLine, async () => { const fresh = await api(method, `/api/keys/${p.id}`, body); now.providers = fresh.providers; drawKey(now.providers.find((x) => x.id === p.id)); return t(done); });
+      const update = (b, method, body, done) => busy(b, keyLine, async () => { now.providers = (await api(method, `/api/keys/${p.id}`, body)).providers; showKey(p.id); return t(done); });
       const input = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false' });
       const keep = button(t('key.save'), '', () => update(keep, 'PUT', { key: input.value }, 'key.saved'));
       const test = button(t('key.test'), '', () => busy(test, keyLine, async () => t('key.ok', { model: (await api('POST', `/api/keys/${p.id}/test`, { model: model.value.trim() })).model })));
@@ -423,14 +480,15 @@ function crawlerPanel(locked) {
         p.key === 'file' && p.has_env ? h('p', { class: 'quiet' }, t('key.fallsBack')) : null,
         p.key !== 'none' ? h('p', { class: 'quiet' }, t('key.testNote')) : null);
     }
-    provider.addEventListener('change', () => { filled = false; keyLine.show(''); toggle(); });
+    provider.addEventListener('change', () => { filled = false; toggle(); });
     mode.addEventListener('change', toggle);
     fill(web, field(t('crawl.wikipedia'), wikipedia, t('crawl.wikipediaHint')), field(t('crawl.exclude'), exclude, t('crawl.excludeHint')));
-    fill(classify, h('p', { class: 'quiet' }, t('classify.about')), keyBox, keyLine, h('div', { class: 'pair' }, field(t('classify.model'), model), field(t('classify.threshold'), threshold)));
+    fill(classify, h('p', { class: 'quiet' }, t('classify.about')), keyBox, keyPlace, h('div', { class: 'pair' }, field(t('classify.model'), model), field(t('classify.threshold'), threshold)));
 
-    const words = (text) => text.split(/[\s,]+/).filter(Boolean);
+    const words = (text, between) => text.split(between).filter(Boolean);
+    const lines = /\s+/, list = /[\s,]+/; // カンマはURLの一部になる
     const collect = () => ({
-      mode: mode.value, seeds: words(seeds.value), wikipedia: mode.value === 'web' ? words(wikipedia.value) : [], exclude: mode.value === 'web' ? words(exclude.value) : [],
+      mode: mode.value, seeds: words(seeds.value, lines), wikipedia: mode.value === 'web' ? words(wikipedia.value, list) : [], exclude: mode.value === 'web' ? words(exclude.value, list) : [],
       limit: Math.trunc(Number(limit.value)) || 0, agent: agent.value.trim(), provider: provider.value, model: provider.value === 'none' ? '' : model.value.trim(), threshold: Number(threshold.value) || 0,
       auto_ingest: handling.value === 'auto', scheduled: daily.input.checked, daily_at: at.value, time_zone: zone.value,
     });
@@ -455,10 +513,14 @@ function crawlerPanel(locked) {
     save.disabled = locked;
     run = button(t('crawl.run'), '', () => act(run, '/api/crawler/run', 'crawl.started'));
     const file = h('textarea', { spellcheck: 'false' });
-    const load = button(t('import.button'), '', () => busy(load, line, async () => { const v = await api('POST', '/api/crawler/import', { yaml: file.value }); 
+    const load = button(t('import.button'), '', () => busy(load, line, async () => { 
+      const { settings, limit_lowered } = await api('POST', '/api/crawler/import', { yaml: file.value });
       // 省かれた項目に前の値を残さない。残すと、書かれていない分類サービスへ送り続けることになる。
       const { auto_ingest, scheduled, daily_at, time_zone } = now.settings;
-      now.settings = { ...v, auto_ingest, scheduled, daily_at, time_zone }; drawForm(); return t('import.done'); }));
+      now.settings = { ...settings, auto_ingest, scheduled, daily_at, time_zone };
+      drawForm();
+      return limit_lowered ? t('import.lowered', { n: number(settings.limit), max: number(now.max_pages) }) : t('import.done');
+    }));
     fill(form, h('h3', {}, t('crawl.settings')),
       field(t('crawl.mode'), mode, t('crawl.modeHint')), field(t('crawl.seeds'), seeds, t('crawl.seedsHint')), web,
       h('div', { class: 'pair' }, field(t('crawl.limit'), limit), field(t('crawl.handling'), handling)),
@@ -471,13 +533,15 @@ function crawlerPanel(locked) {
     drawReport();
   }
   api('GET', '/api/crawler').then((v) => { now = v; drawForm(); }, (e) => { box.append(line); failed(line, e); });
-  ui.refresh = async () => {
+  ui.refresh.push(async () => {
+    tellPending();
     if (!now) return;
-    const was = now.running;
+    const was = now.running, before = changes();
     const fresh = await api('GET', '/api/crawler', undefined, true);
+    if (before !== changes()) return; // 待つ間に操作があれば、古い内容かもしれない
     now = { ...fresh, settings: now.settings, revision: now.revision, providers: now.providers };
     if (!showing || was && !now.running) drawReport();
-  };
+  });
   return box;
 }
 
@@ -486,7 +550,7 @@ const pages = { search: searchPage, links: linksPage, prefs: prefsPage };
 
 function render() {
   document.documentElement.lang = language();
-  ui.refresh = null;
+  ui.refresh = [];
   const panel = h('main', { role: 'tabpanel', id: 'panel', 'aria-labelledby': `tab-${ui.tab}` });
   const tabs = Object.keys(pages).map((id) => h('button', { type: 'button', role: 'tab', id: `tab-${id}`, 'aria-selected': String(id === ui.tab), 'aria-controls': 'panel', tabindex: id === ui.tab ? '0' : '-1' }, t(`tab.${id}`)));
   tabs.forEach((b, i) => {
@@ -516,8 +580,13 @@ async function start() {
   }
   render();
   poll = setInterval(async () => {
-    if (document.hidden) return;
-    try { ui.state = await api('GET', '/api/state', undefined, true); if (ui.refresh) await ui.refresh(); } catch (e) { if (e instanceof ApiError && e.code === 'session_expired') closed(e.code); }
+    if (document.hidden || polling) return;
+    polling = true;
+    try {
+      const before = changes(), fresh = await api('GET', '/api/state', undefined, true);
+      // 待つ間に操作があれば、古い内容かもしれないので使わない。
+      if (before === changes()) { ui.state = fresh; for (const refresh of [...ui.refresh]) await refresh(); }
+    } catch (e) { if (e instanceof ApiError && e.code === 'session_expired') closed(e.code); } finally { polling = false; }
   }, 3000);
 }
 start();

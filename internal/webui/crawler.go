@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/chinng-inta/flooding-web-search/internal/classifier"
@@ -94,7 +95,7 @@ func (s *Server) crawlerRoutes(mux *http.ServeMux, edit func(string, http.Handle
 			}
 			v.Crawler = body.Settings
 			return nil
-		}, nil)
+		}, func(v settings.Settings) { s.Crawler.Changed(v.Crawler) })
 		if ok {
 			s.Crawler.Reschedule()
 			s.replyCrawler(w)
@@ -117,13 +118,15 @@ func (s *Server) crawlerRoutes(mux *http.ServeMux, edit func(string, http.Handle
 		if c.Web != nil {
 			out.Mode, out.Seeds, out.Wikipedia, out.Exclude, out.Limit = settings.CrawlWeb, c.Web.Seeds, c.Web.Wikipedia, c.Web.Exclude, c.Web.Limit
 		} else {
-			out.Mode = settings.CrawlSites
+			// 画面の上限は、すべてのサイトに同じ数を使う。どのサイトでも書かれた数を超えないよう、最も小さい数にする。
+			out.Mode, out.Limit = settings.CrawlSites, c.Sites[0].Limit
 			for _, site := range c.Sites {
-				out.Seeds, out.Limit = append(out.Seeds, site.Start), max(out.Limit, site.Limit)
+				out.Seeds, out.Limit = append(out.Seeds, site.Start), min(out.Limit, site.Limit)
 			}
 		}
 		out.Limit = min(out.Limit, config.MaxCrawlPages)
-		reply(w, out)
+		lowered := c.Web != nil && c.Web.Limit != out.Limit || slices.ContainsFunc(c.Sites, func(x crawler.Site) bool { return x.Limit != out.Limit })
+		reply(w, map[string]any{"settings": out, "limit_lowered": lowered})
 	})
 	edit("POST /api/crawler/run", func(w http.ResponseWriter, r *http.Request) {
 		if e := s.Crawler.Start(s.Context, false); e != nil {
@@ -164,8 +167,14 @@ func (s *Server) crawlerRoutes(mux *http.ServeMux, edit func(string, http.Handle
 		var body struct {
 			Approve []string `json:"approve"`
 			Discard []string `json:"discard"`
+			// Publicは、加えると誰の検索にも出ることを、画面が見せていたか。
+			Public bool `json:"public"`
 		}
 		if !read(w, r, &body) {
+			return
+		}
+		if len(body.Approve) > 0 && s.Node.Serving() && !body.Public {
+			fail(w, http.StatusConflict, "crawl_public", nil)
 			return
 		}
 		added, excluded, e := s.Crawler.Resolve(r.Context(), body.Approve, body.Discard)

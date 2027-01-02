@@ -45,6 +45,17 @@ func TestPatterns(t *testing.T) {
 		`C:\Users\tanaka\app.log not found`:     "user_path",
 		"/home/tanaka/go/pkg permission denied": "user_path",
 		"ta\u200bro@example.com":                "email",
+		// 止めない名前のすぐ後ろや、文の終わりにあるもの。
+		"host.docker.internal payroll.corp":               "internal",
+		"host.docker.internal,a.svc.cluster.local,hr.lan": "internal",
+		"payroll.corp. 404":                               "internal",
+		// 番号の前後に、ほかの数字が続くもの。
+		"4111 1111 1111 1111 2026":   "card",
+		"2026 4111-1111-1111-1111":   "card",
+		"3782 822463 10005 12":       "card",
+		"1234 5678 9018 2026":        "my_number",
+		"+81 90 1234 5678 2026":      "phone",
+		"090-1234-5678 03-1234-5678": "phone",
 	} {
 		_, e := g.Apply(text)
 		var b *Blocked
@@ -55,6 +66,7 @@ func TestPatterns(t *testing.T) {
 	for _, text := range []string{
 		"天気 東京", "2026-12-31 23:59", "CVE-2026-12345", "1.2.3.4", "192.168.1.1 ログイン", "10.0.0.0/8", "ISBN 978-4-16-148410-0", "4901234567894",
 		"kubernetes.default.svc.cluster.local", "host.docker.internal", "パスワード 安全な作り方", "password manager", "/home/user/.bashrc", "npm @types/node", "0120", "RFC 6265 8.5", "0.1234567890",
+		"host.docker.internal gateway.docker.internal", "api.corp.example.com", "4321 8765 1234 5671 2026", "+1234567890123456789",
 		"token bucket", "C++ std::vector", "東京 03 番号", "git@github",
 	} {
 		if r, e := g.Apply(text); e != nil || r.Text != text || r.Replaced {
@@ -244,4 +256,28 @@ func FuzzApply(f *testing.F) {
 			t.Fatalf("送る語%qに守る語が残る", r.Text)
 		}
 	})
+}
+
+// 壊れた一覧を、登録なしとして使わない。
+func TestOpenRejectsDamagedFile(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		`{"words":[],"allow":[]}`: true, `{"words":[],"allow":[]}` + "\n": true,
+		``: false, `null`: false, `{}`: false, `{"words":null,"allow":[]}`: false, `{"words":[],"allow":[]}{"words":[{"word":"secretname","action":"block"}]}`: false, `{"words":[],"allow":[]} null`: false,
+	} {
+		path := filepath.Join(t.TempDir(), "query-guard.json")
+		if e := os.WriteFile(path, []byte(raw), 0o600); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := Open(path); (e == nil) != ok {
+			t.Errorf("%q: %v", raw, e)
+		}
+	}
+}
+
+// 止める名前だけを取り除き、調べたい公開の名前は残す。
+func TestStripKeepsPublicHost(t *testing.T) {
+	g := with(t, Settings{})
+	if r, e := g.Apply("host.docker.internal payroll.corp"); e != nil || r.Text != "host.docker.internal" {
+		t.Fatal(r, e)
+	}
 }

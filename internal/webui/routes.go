@@ -146,6 +146,17 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, change func(*set
 	return true
 }
 
+// confirmedは、提供を始める前に、画面が見せて確かめた内容。
+type confirmed struct {
+	Confirm bool `json:"confirm"`
+	// AutoIngestは、集めたページが確認なしで公開されることも見せたか。
+	AutoIngest bool `json:"auto_ingest"`
+}
+
+func (c confirmed) ok(v settings.Settings) bool {
+	return c.Confirm && (c.AutoIngest || !v.Crawler.AutoIngest)
+}
+
 func (s *Server) applyPeers(v settings.Settings) { s.Links.Set(s.Settings.Peers(v)) }
 func (s *Server) applyServe(v settings.Settings) {
 	if serve := s.Settings.Serving(v); serve != s.Node.Serving() {
@@ -247,7 +258,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 	edit("POST /api/settings/reset", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Confirm bool `json:"confirm"`
+			confirmed
 		}
 		if !read(w, r, &body) {
 			return
@@ -256,7 +267,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 			before := s.Settings.Serving(*v)
 			v.RemovedPeers, v.AddedPeers, v.Serve = nil, nil, nil
 			// 止めている間に加えたページまで、気付かないうちに提供しない。
-			if !before && s.Settings.Serving(*v) && !body.Confirm {
+			if !before && s.Settings.Serving(*v) && !body.ok(*v) {
 				return errConfirmServe
 			}
 			return nil
@@ -267,14 +278,14 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 	edit("PUT /api/serve", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Serve   bool `json:"serve"`
-			Confirm bool `json:"confirm"`
+			Serve bool `json:"serve"`
+			confirmed
 		}
 		if !read(w, r, &body) {
 			return
 		}
 		ok := s.update(w, r, func(v *settings.Settings) error {
-			if body.Serve && !body.Confirm {
+			if body.Serve && !body.ok(*v) {
 				return errConfirmServe
 			}
 			v.Serve = &body.Serve
@@ -348,11 +359,13 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		Query    string `json:"query"`
 		Lang     string `json:"lang"`
 		Category string `json:"category"`
+		// Localは、画面が「自分の索引だけを検索する」と見せていたときに付く。
+		Local bool `json:"local"`
 	}
 	if !read(w, r, &body) {
 		return
 	}
-	o := node.Options{Hops: s.Node.Config.Limits.Hops}
+	o := node.Options{Hops: s.Node.Config.Limits.Hops, LocalOnly: body.Local}
 	if body.Lang != "" {
 		o.Filters.Lang = []string{body.Lang}
 	}

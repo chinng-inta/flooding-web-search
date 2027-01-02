@@ -226,6 +226,28 @@ func TestSwitchingHandlingDuringRun(t *testing.T) {
 	}
 }
 
+// 巡回の途中で一度でも確認ありにしたら、終わる前に自動へ戻しても、その回は確認を待つ。
+func TestBriefReviewDuringRunIsRemembered(t *testing.T) {
+	for _, switched := range []bool{true, false} {
+		f := open(t, t.TempDir(), "auto")
+		f.set.AutoIngest = true
+		if e := f.Start(context.Background(), false); e != nil {
+			t.Fatal(e)
+		}
+		if switched {
+			manual := f.set
+			manual.AutoIngest = false
+			f.Changed(manual) // 保存の直後に呼ばれる。続けて自動へ戻し、巡回は止めない
+		}
+		f.Changed(f.set)
+		f.Reschedule()
+		f.Wait()
+		if p, _ := f.Pending(); (len(p) == 1) != switched || (len(f.got) == 0) != switched {
+			t.Fatal(switched, p, f.got)
+		}
+	}
+}
+
 // 巡回の開始、確認、状態の表示が重なっても、止まったり壊れたりしない（-raceで読み書きの競合も見る）。
 func TestStartResolveAndStatusOverlap(t *testing.T) {
 	f := open(t, t.TempDir(), "ok")

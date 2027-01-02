@@ -117,7 +117,7 @@ type job struct {
 	pathCursor                              int
 	parent                                  transport.Conn
 	output                                  chan event
-	origin                                  bool
+	origin, localOnly                       bool
 	finished                                chan struct{}
 	finishOnce                              sync.Once
 	replyDeadline                           time.Time
@@ -131,6 +131,8 @@ type Options struct {
 	TopK, Hops int
 	Timeout    time.Duration
 	Filters    index.Filters
+	// LocalOnlyは、つながっている相手がいても、自分の索引だけを調べる。
+	LocalOnly bool
 }
 type Response struct {
 	QueryID string `json:"query_id"`
@@ -457,6 +459,9 @@ func (n *Node) accept(c transport.Conn, q protocol.Message) {
 	go n.run(j)
 }
 func (n *Node) targets(j *job) map[string]child {
+	if j.localOnly {
+		return map[string]child{}
+	}
 	n.mu.Lock()
 	cs := make([]transport.Conn, 0, len(n.conns))
 	for _, c := range n.conns {
@@ -953,7 +958,7 @@ func (n *Node) Search(ctx context.Context, text string, o Options) (Response, er
 	defer stop()
 	defer cleanup()
 	defer cancel(context.Canceled)
-	j := &job{q: q, ctx: runCtx, cancel: cancel, cleanup: cleanup, output: make(chan event, config.EventQueue+1), origin: true, finished: make(chan struct{})}
+	j := &job{q: q, ctx: runCtx, cancel: cancel, cleanup: cleanup, output: make(chan event, config.EventQueue+1), origin: true, localOnly: o.LocalOnly, finished: make(chan struct{})}
 	n.jobs[q.QueryID] = j
 	n.remember(q.QueryID, deadline.Add(l.CacheGrace))
 	n.wg.Add(1)
