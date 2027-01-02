@@ -71,8 +71,9 @@ func protect(f *flag.FlagSet, args []string) error {
 		return admin(c, path+"/check", "application/json", raw)
 	}
 	// 画面などがほかで変えた直後なら、新しい内容に、もう一度変更を加える。
+	var seen *seenWord
 	for range 5 {
-		if stale, err := change(c, path, action, value, replace, f); !stale {
+		if stale, err := change(c, path, action, value, replace, f, &seen); !stale {
 			return err
 		} else {
 			e = err
@@ -81,8 +82,12 @@ func protect(f *flag.FlagSet, args []string) error {
 	return e
 }
 
+// seenWordは、最初に読んだときの、対象の語の登録。登録がなければwordはゼロ値。
+type seenWord struct{ word queryguard.Word }
+
 // changeは、今の内容を読み、1つの変更を加えて戻す。staleは、その間にほかで変わったこと。
-func change(c config.Config, path, action, value string, replace *string, f *flag.FlagSet) (stale bool, e error) {
+// 対象の語の登録がseenから変わっていれば、ほかで強めた設定を消さないよう、変えずに終える。
+func change(c config.Config, path, action, value string, replace *string, f *flag.FlagSet, seen **seenWord) (stale bool, e error) {
 	res, e := adminDo(c, http.MethodGet, path, "", nil)
 	if e != nil {
 		return false, e
@@ -94,6 +99,17 @@ func change(c config.Config, path, action, value string, replace *string, f *fla
 	var s queryguard.Revised
 	if e = json.NewDecoder(res.Body).Decode(&s); e != nil {
 		return false, e
+	}
+	if action == "add" || action == "remove" {
+		var now seenWord
+		if i := slices.IndexFunc(s.Words, func(w queryguard.Word) bool { return w.Word == value }); i >= 0 {
+			now.word = s.Words[i]
+		}
+		if *seen == nil {
+			*seen = &now
+		} else if **seen != now {
+			return false, errors.New("その語の登録が、ほかで変わりました。fws protect listで確かめて、もう一度実行してください")
+		}
 	}
 	switch action {
 	case "list":

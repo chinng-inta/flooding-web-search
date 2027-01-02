@@ -259,7 +259,7 @@ func (g *Guard) Apply(text string) (Result, error) {
 	}
 	if len(removed) > 0 {
 		var ok bool
-		if text, ok = strip(text, allow); !ok {
+		if text, ok = strip(text, f, allow, matches); !ok {
 			return Result{}, &Blocked{removed}
 		}
 		f = fold(text)

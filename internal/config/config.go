@@ -207,7 +207,7 @@ func Load(path string) (Config, error) {
 	if err = c.Validate(); err != nil {
 		return c, err
 	}
-	return c, c.checkPaths(path)
+	return c, c.CheckPaths(path)
 }
 
 // StandingPathは直接つながる相手の記録の保存先。既定では鍵と同じディレクトリに置く。

@@ -68,7 +68,9 @@ func TestPatterns(t *testing.T) {
 		// 止めない名前のすぐ後ろや、文の終わりにあるもの。
 		"host.docker.internal payroll.corp":               "internal",
 		"host.docker.internal,a.svc.cluster.local,hr.lan": "internal",
-		"payroll.corp. 404":                               "internal",
+		".payroll.corp":     "internal",
+		"payroll.corp- x":   "internal",
+		"payroll.corp. 404": "internal",
 		// 番号の前後に、ほかの数字が続くもの。
 		"4111 1111 1111 1111 2026":   "card",
 		"2026 4111-1111-1111-1111":   "card",

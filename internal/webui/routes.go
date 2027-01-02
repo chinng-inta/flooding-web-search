@@ -202,12 +202,12 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	edit("PUT /api/peers", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Selected []string `json:"selected"`
+			Changes map[string]bool `json:"changes"` // URLごとの、つなぐかどうか。変えないものは書かない
 		}
 		if !read(w, r, &body) {
 			return
 		}
-		ok := s.update(w, r, func(v *settings.Settings) error { return s.selectPeers(v, body.Selected) }, s.applyPeers)
+		ok := s.update(w, r, func(v *settings.Settings) error { return s.selectPeers(v, body.Changes) }, s.applyPeers)
 		if ok {
 			reply(w, s.state(r.Context()))
 		}
@@ -339,16 +339,21 @@ func portOK(raw string) bool {
 	return e == nil && n >= 1 && n <= 65535
 }
 
-func (s *Server) selectPeers(v *settings.Settings, selected []string) error {
-	known := s.peers(*v)
-	for _, url := range selected {
+// selectPeersは、changesにある接続先だけを変える。
+// 画面の選択をまとめて受け取ると、ほかの画面で外した接続先に、もう一度つないでしまう。
+func (s *Server) selectPeers(v *settings.Settings, changes map[string]bool) error {
+	known, current := s.peers(*v), s.Settings.Peers(*v)
+	for url := range changes {
 		if !slices.ContainsFunc(known, func(p peerView) bool { return p.URL == url }) {
 			return &settings.Problem{Code: "peer_invalid", Err: errors.New("一覧にない接続先です")}
 		}
 	}
 	next, removed := []settings.Peer{}, []string{}
 	for _, p := range known {
-		on := slices.Contains(selected, p.URL)
+		on, changed := changes[p.URL]
+		if !changed {
+			on = slices.ContainsFunc(current, func(q config.Peer) bool { return q.URL == p.URL })
+		}
 		inConfig := slices.ContainsFunc(s.Settings.Base().Peers, func(q config.Peer) bool { return q.URL == p.URL })
 		switch {
 		case inConfig && !on:

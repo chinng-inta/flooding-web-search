@@ -13,20 +13,23 @@ import (
 type Pattern struct {
 	Kind  string `json:"kind"`
 	Label string `json:"label"`
-	match func(string) bool
-	// startは、後ろをすべて取り除く種類で、最初に見つかる位置を返す。なければ-1。どこまでが合言葉や名前かは決められない。
-	start func(string) int
+	// findは、見つけたものの範囲をすべて返す。範囲は、foldとnormalを通した文のバイトの位置。
+	find func(string) []span
+	// openは、どこまでが合言葉や名前かを決められず、最初に見つかった所から後ろをすべて取り除くこと。
+	open bool
 }
+
+type span struct{ from, to int }
 
 // Patternsは画面と文書に並べる順。名前や住所は書式で見分けられないので、守る語に登録してもらう。
 var Patterns = []Pattern{
-	{"email", "メールアドレスらしい文字列", emailPattern.MatchString, nil},
-	{"phone", "電話番号らしい数字", isPhone, nil},
-	{"card", "カード番号らしい数字", isCard, nil},
-	{"my_number", "マイナンバーらしい数字", isMyNumber, nil},
-	{"secret", "パスワードやAPIキーらしい文字列", isSecret, secretStart},
-	{"internal", "内部のアドレスやホスト名らしい文字列", isInternal, nil},
-	{"user_path", "利用者名を含むファイルの場所", isUserPath, userPathStart},
+	{"email", "メールアドレスらしい文字列", findEmails, false},
+	{"phone", "電話番号らしい数字", findPhones, false},
+	{"card", "カード番号らしい数字", findCards, false},
+	{"my_number", "マイナンバーらしい数字", findMyNumbers, false},
+	{"secret", "パスワードやAPIキーらしい文字列", findSecret, true},
+	{"internal", "内部のアドレスやホスト名らしい文字列", findInternal, false},
+	{"user_path", "利用者名を含むファイルの場所", findUserPath, true},
 }
 
 // Labelは種類の呼び名を返す。
@@ -50,25 +53,11 @@ func normal(f folded) string {
 	return longDash.ReplaceAllString(longDash.ReplaceAllString(s, "$1-$2"), "$1-$2")
 }
 
-// suspiciousは、patternsのどれか1つでも見つかるかを返す。見つかった時点で調べ終えるので、detectより速い。
-// 見つけた書式は先頭へ移す。同じ書式が続く長い文で、ほかの書式を何度も調べないため。
-func suspicious(f folded, patterns []Pattern) bool {
-	s := normal(f)
-	for i, p := range patterns {
-		if p.match(s) {
-			copy(patterns[1:i+1], patterns[:i])
-			patterns[0] = p
-			return true
-		}
-	}
-	return false
-}
-
 func detect(f folded, allow []string) []string {
 	s := normal(f)
 	var out []string
 	for _, p := range Patterns {
-		if !slices.Contains(allow, p.Kind) && p.match(s) {
+		if !slices.Contains(allow, p.Kind) && len(p.find(s)) > 0 {
 			out = append(out, p.Kind)
 		}
 	}
@@ -87,7 +76,7 @@ var (
 	urlUser      = regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^\s/@:]*:[^\s/@]+@`)
 	urlSecret    = regexp.MustCompile(`[?&](?:sig|signature|code|auth|session|sessionid)=[^\s&]{8,}`)
 	address      = regexp.MustCompile(`[0-9]{1,3}(?:\.[0-9]{1,3}){3}`)
-	internalHost = regexp.MustCompile(`(?:^|[^a-z0-9.-])((?:[a-z0-9-]+\.)+(?:internal|corp|lan|intranet|local|localdomain|home\.arpa))\.?(?:$|[^a-z0-9.-])`)
+	internalHost = regexp.MustCompile(`(?:^|[^a-z0-9.-])[.-]*((?:[a-z0-9-]+\.)+(?:internal|corp|lan|intranet|local|localdomain|home\.arpa))[.-]*(?:$|[^a-z0-9.-])`)
 	// 利用者ごとのフォルダーの親。日本語の環境では「\」が「¥」になることがあり、プログラムの中では2つ重なる。
 	homes = regexp.MustCompile(`[\\/¥₩]+(home|users|ゆーざー|documents and settings)[\\/¥₩]+`)
 )
@@ -101,20 +90,30 @@ func digits(s string) string {
 	}, s)
 }
 
-func isPhone(s string) bool {
-	for len(s) > 0 {
-		m := phonePattern.FindStringSubmatchIndex(s)
+func findEmails(s string) (out []span) {
+	for _, m := range emailPattern.FindAllStringIndex(s, -1) {
+		out = append(out, span{m[0], m[1]})
+	}
+	return out
+}
+
+func findPhones(s string) (out []span) {
+	for at := 0; at < len(s); {
+		m := phonePattern.FindStringSubmatchIndex(s[at:])
 		if m == nil {
-			return false
+			break
 		}
-		found := s[m[2]:m[3]]
+		from, to := at+m[2], at+m[3]
+		found := s[from:to]
 		n := len(digits(found))
 		if found[0] == '+' && worldPhone(found) || found[0] == '0' && (n == 10 || n == 11) {
-			return true
+			out = append(out, span{from, to})
+			at = to
+		} else {
+			at = from + 1
 		}
-		s = s[m[2]+1:]
 	}
-	return false
+	return out
 }
 
 // worldPhoneは、国番号つきの番号かを返す。後ろに年などの数字が続いていても、区切りまでの9〜15桁で見分ける。
@@ -130,17 +129,29 @@ func worldPhone(s string) bool {
 	return false
 }
 
-// numbersは、続く数字の全体と、その中にある、よく使う区切り方の番号を返す。
+// findNumbersは、続く数字の全体と、その中にある、よく使う区切り方の番号のうち、okなものを返す。
 // 前後に年などの数字が並んでいても、番号だけを取り出して調べるため。
-func numbers(s string, shapes ...[]int) []string {
-	var out []string
-	for _, run := range digitRun.FindAllString(s, -1) {
-		out = append(out, digits(run))
-		groups := strings.FieldsFunc(run, func(r rune) bool { return r == ' ' || r == '-' })
+func findNumbers(s string, ok func(string) bool, shapes ...[]int) (out []span) {
+	for _, run := range digitRun.FindAllStringIndex(s, -1) {
+		if ok(digits(s[run[0]:run[1]])) {
+			out = append(out, span{run[0], run[1]})
+		}
+		var groups []string
+		var at []int
+		for i := run[0]; i < run[1]; i++ {
+			if s[i] == ' ' || s[i] == '-' {
+				continue
+			}
+			from := i
+			for i < run[1] && s[i] != ' ' && s[i] != '-' {
+				i++
+			}
+			groups, at = append(groups, s[from:i]), append(at, from)
+		}
 		for i := range groups {
 			for _, shape := range shapes {
-				if i+len(shape) <= len(groups) && fits(groups[i:], shape) {
-					out = append(out, strings.Join(groups[i:i+len(shape)], ""))
+				if last := i + len(shape) - 1; last < len(groups) && fits(groups[i:], shape) && ok(strings.Join(groups[i:last+1], "")) {
+					out = append(out, span{at[i], at[last] + len(groups[last])})
 				}
 			}
 		}
@@ -157,16 +168,12 @@ func fits(groups []string, shape []int) bool {
 	return true
 }
 
-func isCard(s string) bool {
-	for _, d := range numbers(s, []int{4, 4, 4, 4}, []int{4, 6, 5}, []int{4, 6, 4}, []int{16}, []int{15}, []int{14}) {
-		ok := len(d) == 16 && strings.ContainsRune("23456", rune(d[0])) ||
+func findCards(s string) []span {
+	return findNumbers(s, func(d string) bool {
+		return (len(d) == 16 && strings.ContainsRune("23456", rune(d[0])) ||
 			len(d) == 15 && (strings.HasPrefix(d, "34") || strings.HasPrefix(d, "37")) ||
-			len(d) == 14 && (strings.HasPrefix(d, "30") || strings.HasPrefix(d, "36") || strings.HasPrefix(d, "38"))
-		if ok && luhn(d) {
-			return true
-		}
-	}
-	return false
+			len(d) == 14 && (strings.HasPrefix(d, "30") || strings.HasPrefix(d, "36") || strings.HasPrefix(d, "38"))) && luhn(d)
+	}, []int{4, 4, 4, 4}, []int{4, 6, 5}, []int{4, 6, 4}, []int{16}, []int{15}, []int{14})
 }
 
 func luhn(d string) bool {
@@ -183,38 +190,33 @@ func luhn(d string) bool {
 	return sum%10 == 0
 }
 
+func findMyNumbers(s string) []span {
+	return findNumbers(s, isMyNumber, []int{4, 4, 4}, []int{12})
+}
+
 // isMyNumberは、12桁のうち検査用の数字まで合うものだけを見る。
-func isMyNumber(s string) bool {
-	for _, d := range numbers(s, []int{4, 4, 4}, []int{12}) {
-		if len(d) != 12 {
-			continue
-		}
-		sum := 0
-		for i := 1; i <= 11; i++ {
-			weight := i + 1
-			if i > 6 {
-				weight = i - 5
-			}
-			sum += int(d[11-i]-'0') * weight
-		}
-		check := 11 - sum%11
-		if check > 9 {
-			check = 0
-		}
-		if check == int(d[11]-'0') {
-			return true
-		}
+func isMyNumber(d string) bool {
+	if len(d) != 12 {
+		return false
 	}
-	return false
+	sum := 0
+	for i := 1; i <= 11; i++ {
+		weight := i + 1
+		if i > 6 {
+			weight = i - 5
+		}
+		sum += int(d[11-i]-'0') * weight
+	}
+	check := 11 - sum%11
+	if check > 9 {
+		check = 0
+	}
+	return check == int(d[11]-'0')
 }
 
-func isSecret(s string) bool {
-	return tokenPattern.MatchString(s) || assigned.MatchString(s) || urlUser.MatchString(s) || urlSecret.MatchString(s)
-}
-
-// secretStartは、合言葉のうち最初のものの始まりを返す。なければ-1。
-func secretStart(s string) int {
-	first := -1
+// findSecretは、合言葉のうち最初のものの始まりから、文の終わりまでを返す。
+func findSecret(s string) []span {
+	first := len(s)
 	for _, p := range []*regexp.Regexp{tokenPattern, assigned, urlUser, urlSecret} {
 		m := p.FindStringSubmatchIndex(s)
 		if m == nil {
@@ -224,55 +226,55 @@ func secretStart(s string) int {
 		if len(m) > 2 && m[2] >= 0 {
 			at = m[2] // 前の字を含めない
 		}
-		if first < 0 || at < first {
-			first = at
-		}
+		first = min(first, at)
 	}
-	return first
+	if first == len(s) {
+		return nil
+	}
+	return []span{{first, len(s)}}
 }
 
 // 説明書に広く載っている名前は、調べものに使うので止めない。
 var publicHosts = []string{"metadata.google.internal", "host.docker.internal", "gateway.docker.internal", "svc.cluster.local", "cluster.local", "localhost.localdomain", "raspberrypi.local"}
 
-func isInternal(s string) bool {
-	for _, a := range address.FindAllString(s, -1) {
-		ip, e := netip.ParseAddr(a)
+func findInternal(s string) (out []span) {
+	for _, m := range address.FindAllStringIndex(s, -1) {
+		ip, e := netip.ParseAddr(s[m[0]:m[1]])
 		if e != nil || !ip.IsPrivate() {
 			continue
 		}
 		b := ip.As4()
 		// ルーターの初期値や網の表記として広く使われるものは止めない。
 		if b[3] != 0 && b[3] != 1 && b[3] != 254 && b[3] != 255 {
-			return true
+			out = append(out, span{m[0], m[1]})
 		}
 	}
-	for {
-		m := internalHost.FindStringSubmatchIndex(s)
+	for at := 0; ; {
+		m := internalHost.FindStringSubmatchIndex(s[at:])
 		if m == nil {
-			return false
+			return out
 		}
-		if host := s[m[2]:m[3]]; !slices.Contains(publicHosts, host) && !strings.HasSuffix(host, ".svc.cluster.local") {
-			return true
+		from, to := at+m[2], at+m[3]
+		if host := s[from:to]; !slices.Contains(publicHosts, host) && !strings.HasSuffix(host, ".svc.cluster.local") {
+			out = append(out, span{from, to})
 		}
-		s = s[m[3]:] // 後ろの区切りは、次の名前の前の区切りでもあるので残す
+		at = to // 後ろの区切りは、次の名前の前の区切りでもあるので残す
 	}
 }
 
 var publicUsers = []string{"user", "username", "users", "you", "yourname", "your-name", "me", "root", "runner", "ubuntu", "pi", "public", "default", "linuxbrew", "node", "shared", "name", "env",
 	"all users", "default user", "user name", "your name", "ゆーざー", "ゆーざ", "ゆーざー名", "ゆーざ名", "利用者名", "名前"} // foldで変えた後の形
 
-func isUserPath(s string) bool { return userPathStart(s) >= 0 }
-
-// userPathStartは、利用者名を含む場所のうち、最初のものの始まりを返す。なければ-1。
-func userPathStart(s string) int {
+// findUserPathは、利用者名を含む場所のうち、最初のものの始まりから、文の終わりまでを返す。
+func findUserPath(s string) []span {
 	for from := 0; ; {
 		m := homes.FindStringSubmatchIndex(s[from:])
 		if m == nil {
-			return -1
+			return nil
 		}
 		end := from + m[1]
 		if name := userName(s[end:], s[from+m[2]:from+m[3]] == "home"); name != "" && !slices.Contains(publicUsers, name) {
-			return from + m[0]
+			return []span{{from + m[0], len(s)}}
 		}
 		_, n := utf8.DecodeLastRuneInString(s[:end])
 		from = end - n // 最後の区切りは、次の場所の始まりでもあるので残す

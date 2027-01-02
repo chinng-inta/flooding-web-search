@@ -41,9 +41,10 @@ function peerName(p) {
   try { return new URL(p.url).hostname || p.url; } catch { return p.url; }
 }
 
-function peerState(p, chosen) {
+// wantedは、保存すればつなぐかどうか。
+function peerState(p, wanted) {
   const line = (kind, ...text) => h('span', {}, h('span', { class: `dot ${kind}` }), ...text);
-  if (chosen !== p.selected) return line('waiting', t(chosen ? 'links.willConnect' : 'links.willCut'));
+  if (wanted !== p.selected) return line('waiting', t(wanted ? 'links.willConnect' : 'links.willCut'));
   if (!p.selected) return line('', t('links.off'));
   if (p.state === 'connected') return line('connected', t(p.updating ? 'links.updating' : 'links.connected'));
   if (!p.reason) return line('waiting', t('links.connecting'));
@@ -55,26 +56,27 @@ function peerState(p, chosen) {
 
 function linksPage() {
   const line = status();
-  const chosen = new Map(ui.state.peers.map((p) => [p.url, p.selected]));
+  // 保存していない変更だけを覚える。変えていない接続先は、ほかの画面で変えた結果に合わせる。
+  const edits = new Map();
+  const wanted = (p) => (edits.has(p.url) ? edits.get(p.url) : p.selected);
   const locked = ui.state.public;
   const list = h('ul', { class: 'list' });
   const notes = h('div', { 'aria-live': 'polite' });
   const save = button(t('links.save'), 'main', () => busy(save, line, async () => {
-    ui.state = await api('PUT', '/api/peers', { selected: [...chosen].filter(([, on]) => on).map(([url]) => url) });
+    ui.state = await api('PUT', '/api/peers', { changes: Object.fromEntries(edits) });
     return t('links.saved');
   }).then(draw));
   const rows = new Map();
   function draw() {
     const peers = ui.state.peers;
-    for (const url of [...chosen.keys()]) if (!peers.some((p) => p.url === url)) chosen.delete(url);
-    for (const p of peers) if (!chosen.has(p.url)) chosen.set(p.url, p.selected);
+    for (const [url, on] of [...edits]) if (!peers.some((p) => p.url === url && p.selected !== on)) edits.delete(url);
     const signature = peers.map((p) => p.url + p.key + p.source).join('\n');
     if (list.dataset.signature !== signature) {
       list.dataset.signature = signature;
       rows.clear();
       fill(list, ...peers.map((p) => {
         const box = h('input', { type: 'checkbox', disabled: locked });
-        box.addEventListener('change', () => { chosen.set(p.url, box.checked); draw(); });
+        box.addEventListener('change', () => { edits.set(p.url, box.checked); draw(); });
         const state = h('div', { class: 'state' });
         rows.set(p.url, { box, state });
         return h('li', {}, h('div', { class: 'peer' },
@@ -93,17 +95,17 @@ function linksPage() {
     }
     for (const p of peers) {
       const row = rows.get(p.url);
-      row.box.checked = chosen.get(p.url);
-      const next = peerState(p, chosen.get(p.url));
+      row.box.checked = wanted(p);
+      const next = peerState(p, wanted(p));
       if (row.state.textContent !== next.textContent) fill(row.state, next);
     }
-    const on = peers.filter((p) => chosen.get(p.url));
+    const on = peers.filter(wanted);
     const note = on.length === 0 ? 'links.none' : on.every((p) => p.role === 'reserve') ? 'links.onlyReserve' : '';
     if (notes.dataset.note !== note) {
       notes.dataset.note = note;
       fill(notes, note ? h('div', { class: 'notice' }, t(note)) : null);
     }
-    save.disabled = locked || peers.every((p) => p.selected === chosen.get(p.url));
+    save.disabled = locked || edits.size === 0;
   }
   function remove(p) {
     const b = button(t('links.remove'), 'plain', () => busy(b, line, async () => { ui.state = await api('DELETE', '/api/peers', { url: p.url }); draw(); return t('links.removed'); }));
@@ -117,7 +119,7 @@ function linksPage() {
     list, notes,
     h('div', { class: 'row' }, save), line,
     h('p', { class: 'quiet' }, t('links.reach'))),
-  locked ? null : addPeer(draw), locked ? null : resetPanel(() => { chosen.clear(); draw(); })];
+  locked ? null : addPeer(draw), locked ? null : resetPanel(() => { edits.clear(); draw(); })];
 }
 
 function addPeer(draw) {

@@ -213,9 +213,9 @@ func TestScreenSwitchesPeersAndServe(t *testing.T) {
 		t.Fatal("止めた直後に見つかる", got)
 	}
 
-	s.ok("PUT", "/api/peers", map[string]any{"selected": []string{}})
+	s.ok("PUT", "/api/peers", map[string]any{"changes": map[string]bool{target: false}})
 	until(t, "切断", func() bool { return s.ok("GET", "/api/state", nil)["connections"] == float64(0) })
-	s.fails("PUT", "/api/peers", map[string]any{"selected": []string{"wss://unknown.example/ws"}}, 400, "peer_invalid")
+	s.fails("PUT", "/api/peers", map[string]any{"changes": map[string]bool{"wss://unknown.example/ws": true}}, 400, "peer_invalid")
 	s.fails("POST", "/api/peers", map[string]any{"url": "https://x.example/ws", "peer_id": "ed25519:x", "auth_mode": "tls_exporter"}, 400, "peer_invalid")
 	for _, port := range []string{"0", "65536"} {
 		for _, path := range []string{"/api/peers", "/api/peers/probe"} {
@@ -226,6 +226,14 @@ func TestScreenSwitchesPeersAndServe(t *testing.T) {
 	s.fails("POST", "/api/peers", map[string]any{"url": "wss://copy.example/ws", "peer_id": official["peer_id"], "auth_mode": "tls_exporter"}, 400, "peer_duplicate")
 	s.ok("PUT", "/api/language", map[string]string{"language": "ja"})
 	s.fails("PUT", "/api/language", map[string]string{"language": "xx"}, 400, "invalid_request")
+	// 別の接続先だけを変えても、外した接続先にはつながない。
+	other := official["url"].(string)
+	for _, on := range []bool{true, false} {
+		got := s.ok("PUT", "/api/peers", map[string]any{"changes": map[string]bool{other: on}})
+		if peerOf(t, got, target)["selected"] != false || peerOf(t, got, other)["selected"] != on {
+			t.Fatal("変えていない接続先が変わった", got)
+		}
+	}
 	d.stop()
 	d.wait(t)
 

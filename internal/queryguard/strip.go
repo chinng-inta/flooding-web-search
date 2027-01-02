@@ -2,9 +2,9 @@ package queryguard
 
 import (
 	"slices"
+	"sort"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/chinng-inta/flooding-web-search/internal/config"
 )
@@ -41,89 +41,85 @@ func numeric(runes []rune) bool {
 	return slices.ContainsFunc(runes, unicode.IsNumber) && !slices.ContainsFunc(runes, letter) || !slices.ContainsFunc(runes, joint)
 }
 
-// stripは、書式で見分けたものを、つながった文字ごと取り除く。残りを送ってよい形にできなければfalseを返す。
-func strip(text string, allow []string) (string, bool) {
-	var patterns []Pattern
-	// 合言葉と名前は空白を含みうるので、最初に見つかった所から後ろをすべて取り除く。
-	// ほかの種類より先に片付ける。後にすると、合言葉の一部だけが消えて、残りを見分けられなくなる。
-	f := fold(text)
-	s, first := normal(f), -1
-	for _, p := range Patterns {
-		if slices.Contains(allow, p.Kind) {
+// removalsは、取り除く範囲を、元の文のバイトの位置で、前から順に重ねずに返す。
+// 元の文で見つけた範囲をすべて集め、重なりをまとめてから返す。1つずつ取り除くと、
+// 先に消したものが隣の番号の一部を巻き込み、残りを番号と見分けられなくなる。
+// wordsは守る語の範囲。取り除く範囲にかかる語は、断片を残さないよう全体を含める。
+func removals(f folded, allow []string, words []match) []span {
+	s, p := normal(f), parts(f)
+	// 正規表現が返すバイトの位置を、f.runesの位置に直す。normalは字の数を変えない。
+	position := make([]int, len(s)+1)
+	n := 0
+	for i := range s {
+		position[i] = n
+		n++
+	}
+	position[len(s)] = n
+	holds := func(at int) int { // atを含む範囲の番号
+		return sort.Search(len(p), func(i int) bool { return p[i][1] > at })
+	}
+	var out []span
+	for _, kind := range Patterns {
+		if slices.Contains(allow, kind.Kind) {
 			continue
 		}
-		if p.start == nil {
-			patterns = append(patterns, p)
-		} else if at := p.start(s); at >= 0 && (first < 0 || at < first) {
-			first = at
-		}
-	}
-	if first >= 0 {
-		first = utf8.RuneCountInString(s[:first]) // normalは字の数を変えないので、f.runesの位置になる
-		from := first
-		for _, p := range parts(f) {
-			if p[0] <= first && first < p[1] {
-				from = p[0]
+		for _, found := range kind.find(s) {
+			start, stop := position[found.from], position[found.to]
+			first, last := holds(start), holds(stop-1)
+			if first == len(p) {
+				continue
 			}
-		}
-		// 句読点の前は別の語。一緒に消すと、番号の最後だけが消えて、残りを見分けられなくなる。
-		for i := from; i < first; i++ {
-			if strings.ContainsRune("、。,;", f.runes[i]) {
-				from = i + 1
-			}
-		}
-		text = strings.TrimSpace(text[:f.at[from][0]])
-	}
-	// この後に新しくできた合言葉や名前は、呼んだ側の最後の検査で止まる。
-	for removed := 0; ; removed++ {
-		f := fold(text)
-		if !suspicious(f, patterns) {
-			return strings.TrimSpace(text), strings.TrimSpace(text) != ""
-		}
-		if removed == config.MaxQueryGuardRemovals {
-			return "", false
-		}
-		p := parts(f)
-		part := func(from, to int) folded {
-			a, b := p[from][0], p[to-1][1]
-			return folded{runes: f.runes[a:b], at: f.at[a:b]}
-		}
-		hits := func(from, to int) bool { return from < to && suspicious(part(from, to), patterns) }
-		// 前から伸ばして初めて見つかる終わりと、そこから縮めて見つからなくなる始まりを探す。
-		// 短い範囲から倍に広げ、長い文を何度も調べないようにする。
-		lo, end := 0, 1
-		for end < len(p) && !hits(0, end) {
-			lo, end = end, min(end*2, len(p))
-		}
-		for end-lo > 1 {
-			if mid := (lo + end) / 2; hits(0, mid) {
-				end = mid
+			from, to := min(start, p[first][0]), len(f.runes)
+			if kind.open {
+				// 句読点の前は別の語なので残す。
+				for i := from; i < start; i++ {
+					if strings.ContainsRune("、。,;", f.runes[i]) {
+						from = i + 1
+					}
+				}
 			} else {
-				lo = mid
+				for first > 0 && numeric(f.runes[p[first-1][0]:p[first-1][1]]) {
+					first--
+				}
+				for last+1 < len(p) && numeric(f.runes[p[last+1][0]:p[last+1][1]]) {
+					last++
+				}
+				from, to = p[first][0], p[last][1]
 			}
+			out = append(out, span{f.at[from][0], f.at[to-1][1]})
 		}
-		from, hi := 0, end
-		for hi-from > 1 {
-			if mid := (from + hi) / 2; hits(mid, end) {
-				from = mid
-			} else {
-				hi = mid
-			}
-		}
-		var found []string
-		if from < end && end <= len(p) {
-			found = detect(part(from, end), allow)
-		}
-		if len(found) == 0 {
-			return "", false // 空白などの区切りだけで見つかるものは、取り除く範囲を決められない
-		}
-		for from > 0 && numeric(f.runes[p[from-1][0]:p[from-1][1]]) {
-			from--
-		}
-		for end < len(p) && numeric(f.runes[p[end][0]:p[end][1]]) {
-			end++
-		}
-		start, stop := f.at[p[from][0]][0], f.at[p[end-1][1]-1][1]
-		text = strings.TrimSpace(strings.TrimSpace(text[:start]) + " " + strings.TrimSpace(text[stop:]))
 	}
+	for _, w := range words {
+		if slices.ContainsFunc(out, func(r span) bool { return w.start < r.to && r.from < w.end }) {
+			out = append(out, span{w.start, w.end})
+		}
+	}
+	slices.SortFunc(out, func(a, b span) int { return a.from - b.from })
+	merged := out[:0]
+	for _, r := range out {
+		if n := len(merged); n > 0 && r.from <= merged[n-1].to {
+			merged[n-1].to = max(merged[n-1].to, r.to)
+		} else {
+			merged = append(merged, r)
+		}
+	}
+	return merged
+}
+
+// stripは、書式で見分けたものを、つながった文字ごと取り除く。残りを送ってよい形にできなければfalseを返す。
+// 取り除いた後で前後が並び、新しく番号などができた場合は、呼んだ側の最後の検査で止まる。
+func strip(text string, f folded, allow []string, words []match) (string, bool) {
+	cut := removals(f, allow, words)
+	if len(cut) == 0 || len(cut) > config.MaxQueryGuardRemovals {
+		return "", false
+	}
+	var kept []string
+	at := 0
+	for _, r := range append(cut, span{len(text), len(text)}) {
+		if piece := strings.TrimSpace(text[at:r.from]); piece != "" {
+			kept = append(kept, piece)
+		}
+		at = r.to
+	}
+	return strings.Join(kept, " "), len(kept) > 0
 }

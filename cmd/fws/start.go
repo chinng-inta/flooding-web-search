@@ -143,7 +143,10 @@ func openDir(home string) (path string, created bool, c config.Config, e error) 
 	if e = os.Chdir(home); e != nil {
 		return
 	}
-	if c, e = config.Load(path); e != nil {
+	if c, e = config.Load(path); e == nil {
+		e = c.CheckPaths(path, logPaths(home)...) // ログの入れ替えで、鍵などを上書きしない
+	}
+	if e != nil {
 		e = fmt.Errorf("%s: %w", path, e)
 	}
 	return
@@ -277,6 +280,12 @@ type daemon struct {
 	done  chan struct{}
 }
 
+// logPathsは、fwsdのログと、その1つ前のログの場所を返す。
+func logPaths(dir string) []string {
+	log := filepath.Join(dir, "fws-start.log")
+	return []string{log, log + ".old"}
+}
+
 func launch(dir, path string) (*daemon, error) {
 	self, e := os.Executable()
 	if e != nil {
@@ -286,9 +295,10 @@ func launch(dir, path string) (*daemon, error) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	d := &daemon{log: filepath.Join(dir, "fws-start.log"), done: make(chan struct{})}
+	logs := logPaths(dir)
+	d := &daemon{log: logs[0], done: make(chan struct{})}
 	// 直前の1回分だけを残し、ログが増え続けないようにする。
-	_ = os.Rename(d.log, d.log+".old")
+	_ = os.Rename(logs[0], logs[1])
 	out, e := os.OpenFile(d.log, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if e != nil {
 		return nil, e

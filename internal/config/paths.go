@@ -7,9 +7,10 @@ import (
 	"strings"
 )
 
-// checkPathsは、fwsdが書き込む場所と、他のファイルの重なりを拒否する。
+// CheckPathsは、fwsdが書き込む場所と、他のファイルの重なりを拒否する。
 // 例えば合言葉と秘密鍵が同じ場所だと、起動時に鍵を上書きし、停止時に消してしまう。
-func (c Config) checkPaths(configPath string) error {
+// logsは、fwsdを起動する側が書くログの場所。
+func (c Config) CheckPaths(configPath string, logs ...string) error {
 	type entry struct {
 		name, path string
 		written    bool
@@ -17,7 +18,7 @@ func (c Config) checkPaths(configPath string) error {
 	}
 	index := entry{"index_path", locate(c.IndexPath), true, true}
 	entries := []entry{index}
-	for _, e := range []entry{
+	files := []entry{
 		{"key_path", c.KeyPath, true, false},
 		{"admin.token_file", c.AdminTokenPath(), true, false},
 		{"mcp.token_file", c.MCPTokenPath(), true, false},
@@ -33,7 +34,11 @@ func (c Config) checkPaths(configPath string) error {
 		{"seed_file", c.SeedFile, false, false},
 		{"tls_cert", c.TLSCert, false, false},
 		{"tls_key", c.TLSKey, false, false},
-	} {
+	}
+	for _, path := range logs {
+		files = append(files, entry{"起動のログ", path, true, false})
+	}
+	for _, e := range files {
 		if e.path == "" {
 			continue
 		}

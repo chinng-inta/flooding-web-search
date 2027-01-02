@@ -101,3 +101,24 @@ func TestStartNeedsFixedPort(t *testing.T) {
 		t.Error(e)
 	}
 }
+
+// 起動のログの入れ替えで、設定に書いたファイルを上書きしない。
+func TestStartLogNeverReplacesConfiguredFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, line := range []string{"key_path: fws-start.log\nindex_path: index\n", "key_path: id.key\nindex_path: index\nseed_file: fws-start.log.old\n", "key_path: id.key\nindex_path: fws-start.log\n"} {
+		home := t.TempDir()
+		for name, body := range map[string]string{"config.yaml": line, "fws-start.log": "mine", "fws-start.log.old": "mine"} {
+			if e := os.WriteFile(filepath.Join(home, name), []byte(body), 0o600); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if e := run([]string{"start", "-dir", home, "-no-browser"}); e == nil || !strings.Contains(e.Error(), "別の場所") {
+			t.Error(line, e)
+		}
+		for _, name := range []string{"fws-start.log", "fws-start.log.old"} {
+			if raw, _ := os.ReadFile(filepath.Join(home, name)); string(raw) != "mine" {
+				t.Error("上書きした", line, name)
+			}
+		}
+	}
+}
